@@ -7,6 +7,10 @@ function toTitleCase(str) {
 // Store queue data globally for the panel to access
 let globalQueueData = [];
 
+function getStudentById(id) {
+    return globalQueueData.find(s => s._id === id);
+}
+
 async function initializeDashboard() {
     const savedTheme = localStorage.getItem('theme');
     if (savedTheme === 'dark') {
@@ -21,9 +25,9 @@ async function initializeDashboard() {
             if (response.ok) {
                 const data = await response.json();
                 if (data && data.company) {
-                   const companyName = data.company !== 'Placement Drive' ? data.company : 'Active Pipeline';
-                   const dynamicHeader = document.getElementById('dynamic-company-header');
-                   if (dynamicHeader) dynamicHeader.innerText = companyName;
+                    const companyName = data.company !== 'Placement Drive' ? data.company : 'Active Pipeline';
+                    const dynamicHeader = document.getElementById('dynamic-company-header');
+                    if (dynamicHeader) dynamicHeader.innerText = companyName;
                 }
             }
         }
@@ -53,11 +57,11 @@ function showModal(options) {
 
         title.innerText = options.title;
         desc.innerText = options.desc || '';
-        
+
         if (options.type === 'prompt') {
             input.style.display = 'block';
             input.value = options.defaultVal || '';
-            setTimeout(() => input.focus(), 100); 
+            setTimeout(() => input.focus(), 100);
         } else {
             input.style.display = 'none';
         }
@@ -85,10 +89,10 @@ function showModal(options) {
 async function openCompanyModal() {
     const response = await fetch('/get-company');
     const data = await response.json();
-    
+
     document.getElementById('company-name-input').value = data.company !== 'Placement Drive' ? data.company : '';
     document.getElementById('drive-date-input').value = data.date || '';
-    
+
     document.getElementById('company-details-modal').classList.remove('hidden');
 }
 
@@ -99,13 +103,13 @@ function closeCompanyModal() {
 async function saveCompanyDetails() {
     const company = document.getElementById('company-name-input').value || 'Placement Drive';
     const date = document.getElementById('drive-date-input').value;
-    
-    await fetch('/set-company', { 
-        method: 'POST', 
-        headers: {'Content-Type':'application/json'}, 
-        body: JSON.stringify({ company, date }) 
+
+    await fetch('/set-company', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ company, date })
     });
-    
+
     initializeDashboard();
     closeCompanyModal();
 }
@@ -127,14 +131,18 @@ async function addStudent() {
     const rawName = document.getElementById('name').value;
     const branch = document.getElementById('branch').value || 'N/A';
     const room = document.getElementById('room').value;
-    
-    if(rawName.trim() !== '') {
+
+    if (rawName.trim() !== '') {
         const formattedName = toTitleCase(rawName);
-        await fetch('/add-student', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ prn, name: formattedName, branch, room, status: 'unmarked' }) });
+        await fetch('/add-student', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ prn, name: formattedName, branch, room, status: 'unmarked' })
+        });
         closeAddCandidateModal();
         loadQueue();
     } else {
-        alert("Name is required!");
+        alert('Name is required!');
     }
 }
 
@@ -143,76 +151,76 @@ function handleExcelUpload() {
     const fileInput = document.getElementById('excelFile');
     const statusDiv = document.getElementById('uploadStatus');
     if (fileInput.files.length === 0) return;
-    
+
     const file = fileInput.files[0];
-    statusDiv.innerText = "Reading file..."; 
-    statusDiv.classList.remove('hidden'); 
-    
+    statusDiv.innerText = 'Reading file...';
+    statusDiv.classList.remove('hidden');
+
     const reader = new FileReader();
     reader.onload = async (e) => {
         try {
             const data = new Uint8Array(e.target.result);
-            const workbook = XLSX.read(data, {type: 'array'});
-            const jsonData = XLSX.utils.sheet_to_json(workbook.Sheets[workbook.SheetNames[0]], { defval: "" });
+            const workbook = XLSX.read(data, { type: 'array' });
+            const jsonData = XLSX.utils.sheet_to_json(workbook.Sheets[workbook.SheetNames[0]], { defval: '' });
             let studentsToUpload = [];
 
-            for(let row of jsonData) {
+            for (let row of jsonData) {
                 const getStrictVal = (obj, exactKeys) => {
                     const foundKey = Object.keys(obj).find(k => exactKeys.includes(k.trim().toLowerCase()));
                     return foundKey ? obj[foundKey] : null;
                 };
-                
-                const prn = getStrictVal(row, ['prn', 'id', 'rollno']) || "N/A";
+
+                const prn = getStrictVal(row, ['prn', 'id', 'rollno']) || 'N/A';
                 const rawName = getStrictVal(row, ['name', 'student name']);
-                const branch = getStrictVal(row, ['branch', 'department', 'dept']) || "N/A";
-                const room = getStrictVal(row, ['room', 'interview line', 'interview', 'location']) || "Waiting Area";
-                
-                if(rawName && String(rawName).trim() !== "") {
-                    studentsToUpload.push({ 
-                        prn: String(prn).trim(), 
-                        name: toTitleCase(String(rawName).trim()), 
-                        branch: String(branch).trim(), 
+                const branch = getStrictVal(row, ['branch', 'department', 'dept']) || 'N/A';
+                const room = getStrictVal(row, ['room', 'interview line', 'interview', 'location']) || 'Waiting Area';
+
+                if (rawName && String(rawName).trim() !== '') {
+                    studentsToUpload.push({
+                        prn: String(prn).trim(),
+                        name: toTitleCase(String(rawName).trim()),
+                        branch: String(branch).trim(),
                         room: String(room).trim(),
-                        status: 'unmarked' 
+                        status: 'unmarked'
                     });
                 }
             }
 
             if (studentsToUpload.length > 0) {
-                const confirmUpload = await showModal({ 
-                    title: "Confirm Upload", 
-                    desc: `Found ${studentsToUpload.length} candidates. Inject into pipeline?`, 
-                    confirmText: "Upload Now" 
+                const confirmUpload = await showModal({
+                    title: 'Confirm Upload',
+                    desc: `Found ${studentsToUpload.length} candidates. Inject into pipeline?`,
+                    confirmText: 'Upload Now'
                 });
-                
+
                 if (confirmUpload) {
-                    statusDiv.innerText = "Processing pipeline...";
-                    await fetch('/add-bulk-students', { 
-                        method: 'POST', 
-                        headers: {'Content-Type':'application/json'}, 
-                        body: JSON.stringify({ students: studentsToUpload }) 
+                    statusDiv.innerText = 'Processing pipeline...';
+                    await fetch('/add-bulk-students', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ students: studentsToUpload })
                     });
-                    statusDiv.innerText = "Upload Complete!";
+                    statusDiv.innerText = 'Upload Complete!';
                     setTimeout(() => {
                         statusDiv.classList.add('hidden');
-                        statusDiv.innerText = "";
+                        statusDiv.innerText = '';
                     }, 3000);
                 } else {
                     statusDiv.classList.add('hidden');
                 }
             } else {
                 statusDiv.classList.add('hidden');
-                await showModal({ 
-                    title: "Data Error", 
-                    desc: "Could not locate an exact 'Name' or 'Student Name' header column. Please check your Excel formatting.", 
-                    infoOnly: true 
+                await showModal({
+                    title: 'Data Error',
+                    desc: "Could not locate an exact 'Name' or 'Student Name' header column. Please check your Excel formatting.",
+                    infoOnly: true
                 });
             }
         } catch (err) {
             statusDiv.classList.add('hidden');
-            await showModal({ title: "Upload Failed", desc: "Error: " + err.message, infoOnly: true });
+            await showModal({ title: 'Upload Failed', desc: 'Error: ' + err.message, infoOnly: true });
         } finally {
-            fileInput.value = ""; 
+            fileInput.value = '';
             loadQueue();
         }
     };
@@ -222,25 +230,25 @@ function handleExcelUpload() {
 // --- Stat Drill-Down Logic ---
 function openStatModal(category) {
     let filtered = [];
-    let title = "";
+    let title = '';
     const data = globalQueueData;
 
     if (category === 'total') {
         filtered = data.filter(s => s.status !== 'absent');
-        title = "Total Candidates";
+        title = 'Total Candidates';
     } else if (category === 'active') {
         filtered = data.filter(s => s.status && s.status.toLowerCase() === 'interviewing');
-        title = "Currently Interviewing";
+        title = 'Currently Interviewing';
     } else if (category === 'waiting') {
         filtered = data.filter(s => s.status && (s.status.toLowerCase() === 'waiting' || s.status.toLowerCase() === 'hold'));
-        title = "Waiting / On Hold";
+        title = 'Waiting / On Hold';
     } else if (category === 'completed') {
         filtered = data.filter(s => {
             if (s.status === 'absent') return false;
             const isCompletedPath = s.currentStep >= s.path.length;
             return isCompletedPath || s.status === 'completed' || s.status === 'rejected';
         });
-        title = "Completed Pipeline";
+        title = 'Completed Pipeline';
     }
 
     document.getElementById('stat-modal-title').innerText = title;
@@ -260,7 +268,7 @@ function openStatModal(category) {
             `;
         });
     }
-    
+
     document.getElementById('stat-details-modal').classList.remove('hidden');
 }
 
@@ -273,37 +281,36 @@ async function loadQueue() {
     try {
         const res = await fetch('/get-queue');
         const data = await res.json();
-        globalQueueData = data; 
+        globalQueueData = data;
         const list = document.getElementById('adminList');
         list.innerHTML = '';
 
         const activeCount = data.filter(s => s.status && s.status.toLowerCase() === 'interviewing').length;
         const waitingCount = data.filter(s => s.status && (s.status.toLowerCase() === 'waiting' || s.status.toLowerCase() === 'hold')).length;
-        
+
         const completedCount = data.filter(s => {
             if (s.status === 'absent') return false;
             const isCompletedPath = s.currentStep >= s.path.length;
             return isCompletedPath || s.status === 'completed' || s.status === 'rejected';
         }).length;
 
-        document.getElementById('stat-total').innerText = data.filter(s => s.status !== 'absent').length; 
+        document.getElementById('stat-total').innerText = data.filter(s => s.status !== 'absent').length;
         document.getElementById('stat-active').innerText = activeCount;
         document.getElementById('stat-waiting').innerText = waitingCount;
-        if(document.getElementById('stat-completed')) document.getElementById('stat-completed').innerText = completedCount;
+        if (document.getElementById('stat-completed')) document.getElementById('stat-completed').innerText = completedCount;
 
         let visibleCount = 0;
         const tickSvg = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" style="width:14px;height:14px;"><polyline points="20 6 9 17 4 12"></polyline></svg>`;
         const crossSvg = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" style="width:14px;height:14px;"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>`;
 
-        data.forEach((s, i) => {
+        data.forEach(s => {
             const currentStatus = s.status ? s.status.toLowerCase() : 'unmarked';
-            
             if (currentStatus === 'absent') return;
             visibleCount++;
 
             const isCompletedPath = s.currentStep >= s.path.length;
             const isDone = (isCompletedPath || currentStatus === 'completed' || currentStatus === 'rejected');
-            
+
             const pathDisplay = `<div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center; padding: 4px 0;">` +
                 s.path.map((room, idx) => {
                     if (isDone) return `<span style="background:var(--surface-hover); color:var(--text-muted); padding:5px 12px; border-radius:8px; font-size:0.85rem;">${room}</span>`;
@@ -311,28 +318,28 @@ async function loadQueue() {
                     if (idx === s.currentStep) return `<span style="background:var(--accent); color:white; padding:5px 12px; border-radius:8px; font-size:0.85rem; font-weight:bold; box-shadow:0 2px 8px rgba(0,0,0,0.15);">👉 ${room}</span>`;
                     return `<span style="background:var(--surface-hover); color:var(--text-muted); padding:5px 12px; border-radius:8px; font-size:0.85rem;">${room}</span>`;
                 }).join('<span style="color:var(--text-muted); font-size:1rem; font-weight:bold;">→</span>')
-            + `</div>`;
+                + `</div>`;
 
             let statusText = 'Waiting';
-            if (isDone) { statusText = 'Completed'; } 
-            else if (currentStatus === 'interviewing') { 
+            if (isDone) { statusText = 'Completed'; }
+            else if (currentStatus === 'interviewing') {
                 const currentRoom = s.path[s.currentStep] || 'Room';
-                statusText = `Inside ${currentRoom}`; 
+                statusText = `Inside ${currentRoom}`;
             }
 
             let attendanceHtml = '';
             if (currentStatus === 'unmarked') {
                 attendanceHtml = `
                     <div style="display:flex; justify-content:center; gap:10px;">
-                        <button type="button" title="Present" style="background:var(--success); color:white; border:none; border-radius:50%; width:32px; height:32px; display:flex; align-items:center; justify-content:center; cursor:pointer; transition:0.2s;" onclick="sendAction(${i}, 'waiting')">${tickSvg}</button>
-                        <button type="button" title="Absent" style="background:var(--danger); color:white; border:none; border-radius:50%; width:32px; height:32px; display:flex; align-items:center; justify-content:center; cursor:pointer; transition:0.2s;" onclick="markAbsent(${i})">${crossSvg}</button>
+                        <button type="button" title="Present" style="background:var(--success); color:white; border:none; border-radius:50%; width:32px; height:32px; display:flex; align-items:center; justify-content:center; cursor:pointer; transition:0.2s;" onclick="sendAction('${s._id}', 'waiting')">${tickSvg}</button>
+                        <button type="button" title="Absent" style="background:var(--danger); color:white; border:none; border-radius:50%; width:32px; height:32px; display:flex; align-items:center; justify-content:center; cursor:pointer; transition:0.2s;" onclick="markAbsent('${s._id}')">${crossSvg}</button>
                     </div>
                 `;
             } else {
                 attendanceHtml = `<span style="color:var(--success); font-weight:bold; font-size:0.85rem; padding: 4px 10px; background: rgba(0,255,0,0.1); border-radius: 20px;">✓ Marked</span>`;
             }
 
-            const manageHtml = `<button type="button" onclick="openPanel(${i})" style="padding: 6px 14px; background: transparent; border: 1px solid var(--border); color: var(--text-main); border-radius: 6px; cursor: pointer; transition: 0.2s; font-weight: 600; font-size: 0.85rem;" onmouseover="this.style.background='var(--surface-hover)'" onmouseout="this.style.background='transparent'">Open ↗</button>`;
+            const manageHtml = `<button type="button" onclick="openPanel('${s._id}')" style="padding: 6px 14px; background: transparent; border: 1px solid var(--border); color: var(--text-main); border-radius: 6px; cursor: pointer; transition: 0.2s; font-weight: 600; font-size: 0.85rem;" onmouseover="this.style.background='var(--surface-hover)'" onmouseout="this.style.background='transparent'">Open ↗</button>`;
 
             list.innerHTML += `<tr>
                 <td style="padding: 16px 10px; font-family: monospace; color: var(--text-muted); letter-spacing: 0.5px;">${s.prn || 'N/A'}</td>
@@ -344,50 +351,49 @@ async function loadQueue() {
                 <td style="padding: 16px 10px;">${manageHtml}</td>
             </tr>`;
         });
-        
-        if(visibleCount === 0) {
+
+        if (visibleCount === 0) {
             list.innerHTML = '<tr><td colspan="7" style="text-align:center; padding:3rem; color:var(--text-muted); font-size: 1.1rem;">Active pipeline is empty. Add candidates to begin.</td></tr>';
         }
 
         filterQueue();
 
-        const openPrn = sessionStorage.getItem('openPanelPRN');
-        if (openPrn) {
-            const reOpenIndex = data.findIndex((student, index) => (student.prn + '-' + index) === openPrn);
-            if (reOpenIndex !== -1 && data[reOpenIndex].status !== 'absent') {
-                openPanel(reOpenIndex);
+        const openId = sessionStorage.getItem('openPanelStudentId');
+        if (openId) {
+            const target = getStudentById(openId);
+            if (target && target.status !== 'absent') {
+                openPanel(openId);
             } else {
-                closePanel(); 
+                closePanel();
             }
         }
-
     } catch (err) { console.error(err); }
 }
 
-async function markAbsent(index) {
+async function markAbsent(studentId) {
     const confirmAbs = await showModal({
-        title: "Mark Candidate Absent?",
-        desc: "This will remove the candidate from the active dashboard. Their details will remain in the final downloaded Excel sheet, but all their interview round columns will be blank.",
+        title: 'Mark Candidate Absent?',
+        desc: 'This will remove the candidate from the active dashboard. Their details will remain in the final downloaded Excel sheet, but all their interview round columns will be blank.',
         type: 'confirm',
         danger: true,
-        confirmText: "Mark Absent"
+        confirmText: 'Mark Absent'
     });
     if (confirmAbs) {
-        await sendAction(index, 'absent');
+        await sendAction(studentId, 'absent');
     }
 }
 
 // --- Slide-Out Panel Logic ---
-function openPanel(index) {
-    const s = globalQueueData[index];
+function openPanel(studentId) {
+    const s = getStudentById(studentId);
     if (!s) return;
 
-    sessionStorage.setItem('openPanelPRN', s.prn + '-' + index);
+    sessionStorage.setItem('openPanelStudentId', s._id);
 
     const currentStatus = s.status ? s.status.toLowerCase() : 'unmarked';
     const isCompletedPath = s.currentStep >= s.path.length;
     const isDone = (isCompletedPath || currentStatus === 'completed' || currentStatus === 'rejected');
-    const currentRoom = s.path[s.currentStep] || "Finish";
+    const currentRoom = s.path[s.currentStep] || 'Finish';
 
     document.getElementById('panel-name').innerText = s.name;
     document.getElementById('panel-room').innerText = isDone ? 'Pipeline Completed' : `Currently: ${currentRoom}`;
@@ -400,7 +406,7 @@ function openPanel(index) {
             <h4 style="margin-top:0; margin-bottom:15px; font-size:0.75rem; letter-spacing: 0.5px; color:var(--text-muted); text-transform:uppercase;">Interview Timeline</h4>
             <div style="display:flex; flex-direction:column; gap:10px; font-size:0.9rem;">
     `;
-    
+
     s.path.forEach((room, idx) => {
         let stepStatus = ''; let color = 'var(--text-muted)'; let icon = '⚪';
         if (isDone) {
@@ -408,13 +414,13 @@ function openPanel(index) {
             color = idx <= s.currentStep ? 'var(--text-main)' : 'var(--text-muted)';
             icon = idx < s.currentStep ? '✅' : (idx === s.currentStep && s.status === 'rejected' ? '❌' : (idx === s.currentStep ? '✅' : '⚪'));
         } else {
-            if (idx < s.currentStep) { stepStatus = 'Passed'; color = 'var(--success)'; icon = '✅'; } 
+            if (idx < s.currentStep) { stepStatus = 'Passed'; color = 'var(--success)'; icon = '✅'; }
             else if (idx === s.currentStep) {
                 stepStatus = currentStatus === 'waiting' ? 'Waiting' : (currentStatus === 'interviewing' ? 'Interviewing' : 'On Hold');
                 color = 'var(--accent)'; icon = '👉';
             } else { stepStatus = 'Pending'; color = 'var(--text-muted)'; icon = '⚪'; }
         }
-        
+
         historyHtml += `
             <div style="display:flex; justify-content:space-between; align-items:center; padding-bottom: 8px; border-bottom: 1px solid rgba(0,0,0,0.05);">
                 <span style="color:${color}; font-weight:${idx === s.currentStep && !isDone ? 'bold' : 'normal'};">${icon} &nbsp;${room}</span>
@@ -425,11 +431,10 @@ function openPanel(index) {
     historyHtml += '</div></div>';
 
     let actionButtonsHtml = '';
-    
+
     if (isDone) {
         let currentFinal = s.finalStatus || 'Pending';
-        
-        // Feature 3: Lock Final Verdict
+
         if (currentFinal !== 'Pending') {
             actionButtonsHtml = `
                 <div style="text-align:center; padding: 15px; background: rgba(0,0,0,0.02); border-radius: 12px; margin-bottom: 15px; border: 1px solid var(--border);">
@@ -442,38 +447,37 @@ function openPanel(index) {
                 <div style="text-align:center; padding: 15px; background: rgba(0,0,0,0.02); border-radius: 12px; margin-bottom: 15px; border: 1px solid var(--border);">
                     <span style="color:var(--text-muted); font-size: 0.75rem; text-transform: uppercase; font-weight: 700; display:block; margin-bottom: 5px;">Final Verdict</span>
                     <span style="color:var(--text-main); font-size: 1.2rem; font-weight: 800; margin-bottom: 15px; display:block;">Pending</span>
-                    
+
                     <div style="display:flex; gap:8px; justify-content:center; width: 100%;">
-                        <button type="button" class="btn-done" style="flex:1; padding:10px 5px !important; font-size:0.75rem !important;" onclick="saveFinalStatus(${index}, 'Selected');">🌟 Selected</button>
-                        <button type="button" class="btn-del" style="flex:1; padding:10px 5px !important; font-size:0.75rem !important;" onclick="saveFinalStatus(${index}, 'Rejected');">❌ Rejected</button>
-                        <button type="button" class="btn-primary" style="flex:1; padding:10px 5px !important; font-size:0.75rem !important; background:var(--warning); color:black;" onclick="saveFinalStatus(${index}, 'Put on Hold');">⏸️ Hold</button>
+                        <button type="button" class="btn-done" style="flex:1; padding:10px 5px !important; font-size:0.75rem !important;" onclick="saveFinalStatus('${s._id}', 'Selected');">🌟 Selected</button>
+                        <button type="button" class="btn-del" style="flex:1; padding:10px 5px !important; font-size:0.75rem !important;" onclick="saveFinalStatus('${s._id}', 'Rejected');">❌ Rejected</button>
+                        <button type="button" class="btn-primary" style="flex:1; padding:10px 5px !important; font-size:0.75rem !important; background:var(--warning); color:black;" onclick="saveFinalStatus('${s._id}', 'Put on Hold');">⏸️ Hold</button>
                     </div>
                 </div>`;
         }
-    } 
+    }
     else if (currentStatus === 'waiting') {
-        actionButtonsHtml = `<button type="button" class="btn-call" onclick="sendAction(${index}, 'call');">📢 Call In to ${currentRoom}</button>`;
-    } 
+        actionButtonsHtml = `<button type="button" class="btn-call" onclick="sendAction('${s._id}', 'call');">📢 Call In to ${currentRoom}</button>`;
+    }
     else if (currentStatus === 'hold') {
-        actionButtonsHtml = `<button type="button" class="btn-call" style="background:var(--success);" onclick="sendAction(${index}, 'call');">▶️ Resume in ${currentRoom}</button>`;
-    } 
+        actionButtonsHtml = `<button type="button" class="btn-call" style="background:var(--success);" onclick="sendAction('${s._id}', 'call');">▶️ Resume in ${currentRoom}</button>`;
+    }
     else if (currentStatus === 'interviewing') {
         actionButtonsHtml = `
-            <button type="button" class="btn-done" onclick="sendAction(${index}, 'pass');">✅ Mark Passed</button>
-            <button type="button" class="btn-del" onclick="sendAction(${index}, 'fail');">👎 Mark Rejected</button>
-            <button type="button" class="btn-primary" style="background:var(--warning); color:black;" onclick="sendAction(${index}, 'hold');">⏸️ Put on Hold</button>
+            <button type="button" class="btn-done" onclick="sendAction('${s._id}', 'pass');">✅ Mark Passed</button>
+            <button type="button" class="btn-del" onclick="sendAction('${s._id}', 'fail');">👎 Mark Rejected</button>
+            <button type="button" class="btn-primary" style="background:var(--warning); color:black;" onclick="sendAction('${s._id}', 'hold');">⏸️ Put on Hold</button>
         `;
     } else {
         actionButtonsHtml = `<div style="text-align:center; background: rgba(0,0,0,0.02); border-radius: 8px; color:var(--text-muted); font-size: 0.85rem; font-style:italic; padding: 15px;">Mark candidate present on dashboard to unlock actions.</div>`;
     }
 
     statusActionsDiv.innerHTML = historyHtml + actionButtonsHtml;
-    
-    // Feature 4: Added Rewrite Status Button
+
     adminActionsDiv.innerHTML = `
-        <button type="button" style="background: rgba(245, 158, 11, 0.1); color: var(--warning); border: 1px solid rgba(245, 158, 11, 0.2); border-radius: 8px; padding: 12px; font-weight: 600; cursor: pointer; transition: all 0.2s; width: 100%; margin-bottom: 10px;" onclick="openOverrideModal(${index}); closePanel();" onmouseover="this.style.background='var(--warning)'; this.style.color='white'" onmouseout="this.style.background='rgba(245, 158, 11, 0.1)'; this.style.color='var(--warning)'">🔄 Rewrite Status</button>
-        <button type="button" style="background: var(--surface-hover); color: var(--text-main); border: 1px solid var(--border); border-radius: 8px; padding: 12px; font-weight: 600; cursor: pointer; transition: all 0.2s; box-shadow: 0 2px 5px rgba(0,0,0,0.05); width: 100%; margin-bottom: 10px;" onclick="editPath(${index}); closePanel();" onmouseover="this.style.background='var(--border)'" onmouseout="this.style.background='var(--surface-hover)'">✏️ Rewrite Room Path</button>
-        <button type="button" style="background: rgba(255,0,0,0.05); color: var(--danger); border: 1px solid rgba(255,0,0,0.2); border-radius: 8px; padding: 12px; font-weight: 600; cursor: pointer; transition: all 0.2s; width: 100%;" onclick="remove(${index}); closePanel();" onmouseover="this.style.background='var(--danger)'; this.style.color='white'" onmouseout="this.style.background='rgba(255,0,0,0.05)'; this.style.color='var(--danger)'">✕ Remove from Pipeline</button>
+        <button type="button" style="background: rgba(245, 158, 11, 0.1); color: var(--warning); border: 1px solid rgba(245, 158, 11, 0.2); border-radius: 8px; padding: 12px; font-weight: 600; cursor: pointer; transition: all 0.2s; width: 100%; margin-bottom: 10px;" onclick="openOverrideModal('${s._id}'); closePanel();" onmouseover="this.style.background='var(--warning)'; this.style.color='white'" onmouseout="this.style.background='rgba(245, 158, 11, 0.1)'; this.style.color='var(--warning)'">🔄 Rewrite Status</button>
+        <button type="button" style="background: var(--surface-hover); color: var(--text-main); border: 1px solid var(--border); border-radius: 8px; padding: 12px; font-weight: 600; cursor: pointer; transition: all 0.2s; box-shadow: 0 2px 5px rgba(0,0,0,0.05); width: 100%; margin-bottom: 10px;" onclick="editPath('${s._id}'); closePanel();" onmouseover="this.style.background='var(--border)'" onmouseout="this.style.background='var(--surface-hover)'">✏️ Rewrite Room Path</button>
+        <button type="button" style="background: rgba(255,0,0,0.05); color: var(--danger); border: 1px solid rgba(255,0,0,0.2); border-radius: 8px; padding: 12px; font-weight: 600; cursor: pointer; transition: all 0.2s; width: 100%;" onclick="remove('${s._id}'); closePanel();" onmouseover="this.style.background='var(--danger)'; this.style.color='white'" onmouseout="this.style.background='rgba(255,0,0,0.05)'; this.style.color='var(--danger)'">✕ Remove from Pipeline</button>
     `;
 
     document.getElementById('panel-overlay').classList.remove('hidden');
@@ -481,94 +485,117 @@ function openPanel(index) {
 }
 
 function closePanel() {
-    sessionStorage.removeItem('openPanelPRN'); 
+    sessionStorage.removeItem('openPanelStudentId');
     document.getElementById('panel-overlay').classList.add('hidden');
     document.getElementById('control-panel').classList.add('hidden');
 }
 
 // --- Rewrite Status Logic ---
-let currentOverrideIndex = -1;
+let currentOverrideStudentId = null;
 
-function openOverrideModal(index) {
-    currentOverrideIndex = index;
-    const s = globalQueueData[index];
+function openOverrideModal(studentId) {
+    const s = getStudentById(studentId);
+    if (!s) return;
+
+    currentOverrideStudentId = studentId;
     const targetSelect = document.getElementById('override-target');
     targetSelect.innerHTML = '';
-    
-    // Add all rooms in their path
+
     s.path.forEach((room, idx) => {
         targetSelect.innerHTML += `<option value="${idx}">Round ${idx + 1}: ${room}</option>`;
     });
-    // Add Final Verdict option
     targetSelect.innerHTML += `<option value="final">Final Verdict</option>`;
-    
+
     document.getElementById('override-modal').classList.remove('hidden');
 }
 
 function closeOverrideModal() {
     document.getElementById('override-modal').classList.add('hidden');
-    currentOverrideIndex = -1;
+    currentOverrideStudentId = null;
 }
 
 async function submitOverride() {
-    if (currentOverrideIndex === -1) return;
-    
+    if (!currentOverrideStudentId) return;
+
+    const studentId = currentOverrideStudentId;
     const target = document.getElementById('override-target').value;
     const newStatus = document.getElementById('override-status').value;
-    
+
     await fetch('/override-status', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ index: currentOverrideIndex, target, newStatus })
+        body: JSON.stringify({ studentId, target, newStatus })
     });
-    
+
     closeOverrideModal();
     await loadQueue();
-    openPanel(currentOverrideIndex);
+    openPanel(studentId);
 }
 
 // --- Action API Calls ---
-async function sendAction(i, action) {
-    await fetch('/update-status', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ index: i, action }) }); 
-    await loadQueue(); 
-    
+async function sendAction(studentId, action) {
+    await fetch('/update-status', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ studentId, action })
+    });
+    await loadQueue();
+
     if (!document.getElementById('control-panel').classList.contains('hidden')) {
-        openPanel(i);
+        openPanel(studentId);
     }
 }
 
-async function saveFinalStatus(index, status) {
-    await fetch('/update-final-status', { 
-        method: 'POST', 
-        headers: { 'Content-Type': 'application/json' }, 
-        body: JSON.stringify({ index, finalStatus: status }) 
+async function saveFinalStatus(studentId, status) {
+    await fetch('/update-final-status', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ studentId, finalStatus: status })
     });
     await loadQueue();
-    setTimeout(() => openPanel(index), 100);
+    setTimeout(() => openPanel(studentId), 100);
 }
 
-async function remove(i) { 
-    const confirmDel = await showModal({ title: "Remove Candidate?", desc: "Are you sure you want to completely remove this candidate from the pipeline?", type: 'confirm', danger: true, confirmText: "Remove" });
-    if(confirmDel) { await fetch(`/remove-student/${i}`, { method: 'DELETE' }); loadQueue(); } 
+async function remove(studentId) {
+    const confirmDel = await showModal({
+        title: 'Remove Candidate?',
+        desc: 'Are you sure you want to completely remove this candidate from the pipeline?',
+        type: 'confirm',
+        danger: true,
+        confirmText: 'Remove'
+    });
+    if (confirmDel) {
+        await fetch(`/remove-student/${studentId}`, { method: 'DELETE' });
+        loadQueue();
+    }
 }
 
-async function editPath(index) {
-    const res = await fetch('/get-queue');
-    const data = await res.json();
-    const student = data[index];
+async function editPath(studentId) {
+    const student = getStudentById(studentId);
+    if (!student) return;
+
     const currentPathString = student.path.join(', ');
-    
-    const newPath = await showModal({ title: `Edit Path: ${student.name}`, desc: "Update the interview rooms (comma separated):", type: 'prompt', defaultVal: currentPathString, confirmText: "Save Path" });
-    if (newPath !== null && newPath.trim() !== "") {
-        await fetch('/edit-student', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ index, newPath }) });
+    const newPath = await showModal({
+        title: `Edit Path: ${student.name}`,
+        desc: 'Update the interview rooms (comma separated):',
+        type: 'prompt',
+        defaultVal: currentPathString,
+        confirmText: 'Save Path'
+    });
+    if (newPath !== null && newPath.trim() !== '') {
+        await fetch('/edit-student', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ studentId, newPath })
+        });
         loadQueue();
     }
 }
 
 async function resetSystem() {
-    const confirmFirst = await showModal({ title: "🚨 System Reset", desc: "Permanently delete ALL candidates and wipe the drive?", type: 'confirm', danger: true, confirmText: "Proceed" });
+    const confirmFirst = await showModal({ title: '🚨 System Reset', desc: 'Permanently delete ALL candidates and wipe the drive?', type: 'confirm', danger: true, confirmText: 'Proceed' });
     if (confirmFirst) {
-        const password = await showModal({ title: "Confirm Wipe", desc: "Type the word RESET to confirm:", type: 'prompt', danger: true, confirmText: "Wipe System" });
+        const password = await showModal({ title: 'Confirm Wipe', desc: 'Type the word RESET to confirm:', type: 'prompt', danger: true, confirmText: 'Wipe System' });
         if (password === 'RESET') { await fetch('/reset-all', { method: 'POST' }); loadQueue(); }
     }
 }
@@ -579,8 +606,8 @@ function filterQueue() {
     const query = document.getElementById('adminSearch').value.toLowerCase().trim();
     const rows = document.querySelectorAll('#adminList tr');
     rows.forEach(row => {
-        const nameCell = row.cells[1]; 
-        if (nameCell) row.style.display = nameCell.textContent.toLowerCase().includes(query) ? "" : "none";
+        const nameCell = row.cells[1];
+        if (nameCell) row.style.display = nameCell.textContent.toLowerCase().includes(query) ? '' : 'none';
     });
 }
 
