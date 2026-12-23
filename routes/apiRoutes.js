@@ -14,6 +14,7 @@ router.get('/download-excel', adminController.downloadExcel);
 
 // Queue / Candidate Routes
 router.get('/get-queue', queueController.getQueue);
+router.get('/api/stats', queueController.getStats);
 router.post('/add-student', queueController.addStudent);
 router.post('/add-bulk-students', queueController.addBulkStudents);
 router.post('/edit-student', queueController.editStudent);

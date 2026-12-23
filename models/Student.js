@@ -1,6 +1,7 @@
 const mongoose = require('mongoose');
 
 const StudentSchema = new mongoose.Schema({
+    driveId: { type: String, default: 'default', trim: true, index: true },
     prn: { type: String, default: 'N/A', trim: true },
     name: { type: String, required: true, trim: true },
     branch: { type: String, default: 'N/A', trim: true },
@@ -15,7 +16,8 @@ const StudentSchema = new mongoose.Schema({
     finalStatus: { type: String, default: 'Pending' }
 }, { timestamps: true });
 
-// Compound index for fast queue filtering and PRN lookups
-StudentSchema.index({ status: 1, prn: 1 });
+// Compound indexes for drive-scoped queue filtering, deterministic sorting, and PRN lookups
+StudentSchema.index({ driveId: 1, status: 1, _id: 1 });
+StudentSchema.index({ driveId: 1, prn: 1 });
 
 module.exports = mongoose.model('Student', StudentSchema);
