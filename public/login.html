@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>WhoseNext — Coordinator Sign In</title>
+    <style>
+        :root {
+            --bg: #0f172a;
+            --card: #1e293b;
+            --text: #f8fafc;
+            --muted: #94a3b8;
+            --border: #334155;
+            --primary: #3b82f6;
+            --danger: #ef4444;
+            --success: #22c55e;
+        }
+        * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+        body {
+            margin: 0; min-height: 100vh; display: grid; place-items: center;
+            background: var(--bg); color: var(--text); padding: 16px;
+        }
+        .card {
+            width: 100%; max-width: 420px; background: var(--card);
+            border: 1px solid var(--border); border-radius: 14px; padding: 28px;
+        }
+        h1 { margin: 0 0 6px; font-size: 1.4rem; }
+        p.sub { margin: 0 0 20px; color: var(--muted); font-size: 0.9rem; }
+        .tabs { display: flex; gap: 8px; margin-bottom: 20px; }
+        .tab {
+            flex: 1; padding: 9px; border-radius: 8px; border: 1px solid var(--border);
+            background: transparent; color: var(--muted); cursor: pointer; font-weight: 600;
+        }
+        .tab.active { background: var(--primary); color: #fff; border-color: var(--primary); }
+        label { display: block; font-size: 0.82rem; color: var(--muted); margin: 12px 0 5px; }
+        input {
+            width: 100%; padding: 10px 12px; border-radius: 8px;
+            border: 1px solid var(--border); background: #0f172a; color: var(--text);
+        }
+        button.submit {
+            width: 100%; margin-top: 18px; padding: 11px; border-radius: 8px;
+            border: 0; background: var(--primary); color: #fff; font-weight: 700; cursor: pointer;
+        }
+        .msg { margin-top: 14px; font-size: 0.86rem; min-height: 20px; }
+        .msg.err { color: var(--danger); }
+        .msg.ok { color: var(--success); }
+        .hidden { display: none; }
+        .link-row { margin-top: 12px; font-size: 0.83rem; color: var(--muted); text-align: center; }
+        .link-row a { color: #60a5fa; text-decoration: none; cursor: pointer; }
+    </style>
+</head>
+<body>
+    <div class="card">
+        <h1>WhoseNext Admin</h1>
+        <p class="sub">Sign in to manage a placement drive pipeline.</p>
+
+        <div class="tabs">
+            <button type="button" class="tab active" id="tab-login" onclick="switchView('login')">Login</button>
+            <button type="button" class="tab" id="tab-register" onclick="switchView('register')">Register</button>
+            <button type="button" class="tab" id="tab-reset" onclick="switchView('reset')">Reset</button>
+        </div>
+
+        <form id="form-login" onsubmit="handleLogin(event)">
+            <label>Email</label>
+            <input type="email" id="login-email" required />
+            <label>Password</label>
+            <input type="password" id="login-password" required />
+            <button type="submit" class="submit">Sign In</button>
+            <div class="link-row"><a onclick="switchView('reset')">Forgot password?</a></div>
+        </form>
+
+        <form id="form-register" class="hidden" onsubmit="handleRegister(event)">
+            <label>Full Name</label>
+            <input type="text" id="reg-name" required />
+            <label>Email</label>
+            <input type="email" id="reg-email" required />
+            <label>Password (min 8 chars)</label>
+            <input type="password" id="reg-password" minlength="8" required />
+            <label>Initial Drive ID</label>
+            <input type="text" id="reg-drive" value="default" required />
+            <button type="submit" class="submit">Create Account</button>
+        </form>
+
+        <form id="form-reset" class="hidden" onsubmit="handleForgot(event)">
+            <label>Account Email</label>
+            <input type="email" id="reset-email" required />
+            <button type="submit" class="submit">Send Reset Token</button>
+        </form>
+
+        <form id="form-reset-confirm" class="hidden" onsubmit="handleResetConfirm(event)">
+            <label>Reset Token</label>
+            <input type="text" id="reset-token" required />
+            <label>New Password (min 8 chars)</label>
+            <input type="password" id="reset-new-password" minlength="8" required />
+            <button type="submit" class="submit">Update Password</button>
+        </form>
+
+        <div id="msg" class="msg"></div>
+    </div>
+
+    <script>
+        const params = new URLSearchParams(window.location.search);
+        const nextUrl = params.get('next') || '/admin';
+
+        function switchView(view) {
+            ['login', 'register', 'reset', 'reset-confirm'].forEach(v => {
+                document.getElementById(`form-${v}`).classList.toggle('hidden', v !== view);
+            });
+            document.getElementById('tab-login').classList.toggle('active', view === 'login');
+            document.getElementById('tab-register').classList.toggle('active', view === 'register');
+            document.getElementById('tab-reset').classList.toggle('active', view === 'reset' || view === 'reset-confirm');
+            setMsg('');
+        }
+
+        function setMsg(text, type = '') {
+            const el = document.getElementById('msg');
+            el.textContent = text;
+            el.className = `msg ${type}`;
+        }
+
+        async function handleLogin(e) {
+            e.preventDefault();
+            const res = await fetch('/api/auth/login', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    email: document.getElementById('login-email').value,
+                    password: document.getElementById('login-password').value
+                })
+            });
+            const data = await res.json();
+            if (!res.ok) return setMsg(data.error || 'Login failed', 'err');
+            window.location.href = nextUrl;
+        }
+
+        async function handleRegister(e) {
+            e.preventDefault();
+            const res = await fetch('/api/auth/register', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    name: document.getElementById('reg-name').value,
+                    email: document.getElementById('reg-email').value,
+                    password: document.getElementById('reg-password').value,
+                    driveId: document.getElementById('reg-drive').value
+                })
+            });
+            const data = await res.json();
+            if (!res.ok) return setMsg(data.error || 'Registration failed', 'err');
+            window.location.href = nextUrl;
+        }
+
+        async function handleForgot(e) {
+            e.preventDefault();
+            const email = document.getElementById('reset-email').value;
+            const res = await fetch('/api/auth/forgot-password', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ email })
+            });
+            const data = await res.json();
+            if (!res.ok) return setMsg(data.error || 'Failed', 'err');
+            if (data.devResetToken) {
+                document.getElementById('reset-token').value = data.devResetToken;
+            }
+            switchView('reset-confirm');
+            setMsg(data.devResetToken ? 'Dev token prefilled. Enter new password.' : data.message, 'ok');
+        }
+
+        async function handleResetConfirm(e) {
+            e.preventDefault();
+            const res = await fetch('/api/auth/reset-password', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    email: document.getElementById('reset-email').value,
+                    token: document.getElementById('reset-token').value,
+                    newPassword: document.getElementById('reset-new-password').value
+                })
+            });
+            const data = await res.json();
+            if (!res.ok) return setMsg(data.error || 'Reset failed', 'err');
+            switchView('login');
+            setMsg(data.message, 'ok');
+        }
+    </script>
+</body>
+</html>

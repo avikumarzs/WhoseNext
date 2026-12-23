@@ -33,6 +33,22 @@
         .header-divider {
             width: 1px; height: 24px; background: var(--border); margin: 0 10px;
         }
+        .session-meta {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            font-size: 0.8rem;
+            color: var(--text-muted);
+            background: var(--surface);
+            border: 1px solid var(--border);
+            padding: 5px 10px;
+            border-radius: 999px;
+        }
+        .session-drive {
+            font-family: monospace;
+            color: var(--text-main);
+            font-weight: 700;
+        }
 
         /* Dynamic Status Badges */
         .badge-unmarked { background: #6c757d; color: white; }
@@ -170,8 +186,15 @@
         </div>
     </div>
     
-    <header style="display: flex; justify-content: space-between; align-items: center; padding: 1.2rem 2rem;">
-        <h1 style="margin: 0; font-weight: 800; letter-spacing: -1px;">⚙️ Control Center</h1>
+    <header style="display: flex; justify-content: space-between; align-items: center; padding: 1.2rem 2rem; gap: 12px; flex-wrap: wrap;">
+        <div style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap;">
+            <h1 style="margin: 0; font-weight: 800; letter-spacing: -1px;">⚙️ Control Center</h1>
+            <div class="session-meta" title="Active drive partition and signed-in coordinator">
+                <span>Drive:</span>
+                <span id="active-drive-badge" class="session-drive">default</span>
+                <span id="session-user-email" style="display: none;"></span>
+            </div>
+        </div>
         
         <!-- Sleek Icon Action Bar -->
         <div style="display: flex; gap: 12px; align-items: center;">
@@ -188,6 +211,7 @@
             <div class="header-divider"></div>
             
             <button class="icon-btn theme-toggle" onclick="toggleTheme()" title="Toggle Dark Mode">🌙</button>
+            <button class="icon-btn" onclick="logoutAdmin()" title="Sign Out">🚪</button>
         </div>
     </header>
 
@@ -251,6 +275,41 @@
     </div>
 
     <script src="/js/admin.js"></script>
+    <script>
+        (async function hydrateAdminSession() {
+            const params = new URLSearchParams(window.location.search);
+            const driveId = params.get('driveId') || 'default';
+            const driveBadge = document.getElementById('active-drive-badge');
+            if (driveBadge) driveBadge.textContent = driveId;
+
+            try {
+                const res = await fetch('/api/auth/me');
+                if (res.status === 401) {
+                    const nextUrl = encodeURIComponent(window.location.pathname + window.location.search);
+                    window.location.replace(`/login?next=${nextUrl}`);
+                    return;
+                }
+                if (res.ok) {
+                    const data = await res.json();
+                    const emailEl = document.getElementById('session-user-email');
+                    if (emailEl && data.user?.email) {
+                        emailEl.textContent = `· ${data.user.email}`;
+                        emailEl.style.display = 'inline';
+                    }
+                }
+            } catch (err) {
+                console.error('Session check failed:', err);
+            }
+        })();
+
+        async function logoutAdmin() {
+            try {
+                await fetch('/api/auth/logout', { method: 'POST' });
+            } finally {
+                window.location.replace('/login');
+            }
+        }
+    </script>
     <!-- Slide-Out Control Panel -->
     <div id="panel-overlay" class="panel-overlay hidden" onclick="closePanel()"></div>
     <div id="control-panel" class="side-panel hidden">

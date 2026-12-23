@@ -1,0 +1,191 @@
+const crypto = require('crypto');
+const User = require('../models/User');
+const {
+    COOKIE_NAME,
+    signSessionToken,
+    getSessionCookieOptions
+} = require('../middleware/auth');
+
+function hashPassword(password) {
+    const salt = crypto.randomBytes(16).toString('hex');
+    const derived = crypto.scryptSync(password, salt, 64).toString('hex');
+    return `${salt}:${derived}`;
+}
+
+function verifyPassword(password, storedHash) {
+    if (!storedHash || !storedHash.includes(':')) return false;
+    const [salt, keyHex] = storedHash.split(':');
+    const keyBuf = Buffer.from(keyHex, 'hex');
+    const derivedBuf = crypto.scryptSync(password, salt, 64);
+    if (keyBuf.length !== derivedBuf.length) return false;
+    return crypto.timingSafeEqual(keyBuf, derivedBuf);
+}
+
+function hashResetToken(rawToken) {
+    return crypto.createHash('sha256').update(rawToken).digest('hex');
+}
+
+exports.register = async (req, res) => {
+    try {
+        const { name, email, password, driveId } = req.body || {};
+        if (!name || !email || !password || String(password).length < 8) {
+            return res.status(400).json({ error: 'Name, email, and password (min 8 chars) are required' });
+        }
+
+        const normalizedEmail = String(email).trim().toLowerCase();
+        const existing = await User.findOne({ email: normalizedEmail }).lean();
+        if (existing) {
+            return res.status(409).json({ error: 'An account with this email already exists' });
+        }
+
+        const initialDrive = driveId ? String(driveId).trim() : 'default';
+        const user = await User.create({
+            name: String(name).trim(),
+            email: normalizedEmail,
+            passwordHash: hashPassword(String(password)),
+            role: 'coordinator',
+            allowedDriveIds: [initialDrive]
+        });
+
+        const token = signSessionToken({
+            userId: user._id.toString(),
+            email: user.email,
+            role: user.role,
+            allowedDriveIds: user.allowedDriveIds
+        });
+
+        res.cookie(COOKIE_NAME, token, getSessionCookieOptions(req));
+        res.status(201).json({
+            user: {
+                id: user._id,
+                name: user.name,
+                email: user.email,
+                role: user.role,
+                allowedDriveIds: user.allowedDriveIds
+            }
+        });
+    } catch (err) {
+        console.error('Register Error:', err);
+        res.status(500).json({ error: 'Registration failed' });
+    }
+};
+
+exports.login = async (req, res) => {
+    try {
+        const { email, password } = req.body || {};
+        if (!email || !password) {
+            return res.status(400).json({ error: 'Email and password are required' });
+        }
+
+        const normalizedEmail = String(email).trim().toLowerCase();
+        const user = await User.findOne({ email: normalizedEmail });
+        if (!user || !verifyPassword(String(password), user.passwordHash)) {
+            return res.status(401).json({ error: 'Invalid credentials' });
+        }
+
+        const token = signSessionToken({
+            userId: user._id.toString(),
+            email: user.email,
+            role: user.role,
+            allowedDriveIds: user.allowedDriveIds
+        });
+
+        res.cookie(COOKIE_NAME, token, getSessionCookieOptions(req));
+        res.json({
+            user: {
+                id: user._id,
+                name: user.name,
+                email: user.email,
+                role: user.role,
+                allowedDriveIds: user.allowedDriveIds
+            }
+        });
+    } catch (err) {
+        console.error('Login Error:', err);
+        res.status(500).json({ error: 'Login failed' });
+    }
+};
+
+exports.logout = (req, res) => {
+    res.clearCookie(COOKIE_NAME, {
+        httpOnly: true,
+        sameSite: 'lax',
+        path: '/'
+    });
+    res.json({ message: 'Logged out' });
+};
+
+exports.forgotPassword = async (req, res) => {
+    try {
+        const { email } = req.body || {};
+        if (!email) {
+            return res.status(400).json({ error: 'Email is required' });
+        }
+
+        const normalizedEmail = String(email).trim().toLowerCase();
+        const user = await User.findOne({ email: normalizedEmail });
+
+        // Generic response avoids account enumeration
+        const genericResponse = { message: 'If an account exists, a reset token has been generated.' };
+        if (!user) return res.json(genericResponse);
+
+        const rawToken = crypto.randomBytes(24).toString('hex');
+        user.resetTokenHash = hashResetToken(rawToken);
+        user.resetTokenExpires = new Date(Date.now() + 15 * 60 * 1000); // 15 minutes
+        await user.save();
+
+        // Hook real SMTP/email provider here in production; expose token only outside prod for testing
+        if (process.env.NODE_ENV !== 'production') {
+            return res.json({ ...genericResponse, devResetToken: rawToken });
+        }
+        res.json(genericResponse);
+    } catch (err) {
+        console.error('ForgotPassword Error:', err);
+        res.status(500).json({ error: 'Could not initiate password reset' });
+    }
+};
+
+exports.resetPassword = async (req, res) => {
+    try {
+        const { email, token, newPassword } = req.body || {};
+        if (!email || !token || !newPassword || String(newPassword).length < 8) {
+            return res.status(400).json({ error: 'Email, token, and newPassword (min 8 chars) are required' });
+        }
+
+        const normalizedEmail = String(email).trim().toLowerCase();
+        const tokenHash = hashResetToken(String(token).trim());
+
+        const user = await User.findOne({
+            email: normalizedEmail,
+            resetTokenHash: tokenHash,
+            resetTokenExpires: { $gt: new Date() }
+        });
+
+        if (!user) {
+            return res.status(400).json({ error: 'Invalid or expired reset token' });
+        }
+
+        user.passwordHash = hashPassword(String(newPassword));
+        user.resetTokenHash = null;
+        user.resetTokenExpires = null;
+        await user.save();
+
+        res.json({ message: 'Password updated. You can now sign in.' });
+    } catch (err) {
+        console.error('ResetPassword Error:', err);
+        res.status(500).json({ error: 'Password reset failed' });
+    }
+};
+
+exports.me = async (req, res) => {
+    try {
+        const user = await User.findById(req.user.userId)
+            .select('name email role allowedDriveIds')
+            .lean();
+        if (!user) return res.status(404).json({ error: 'User not found' });
+        res.json({ user });
+    } catch (err) {
+        console.error('Me Error:', err);
+        res.status(500).json({ error: 'Failed to load profile' });
+    }
+};
