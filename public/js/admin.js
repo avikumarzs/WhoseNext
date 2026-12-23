@@ -15,6 +15,47 @@ function getStudentById(id) {
     return globalQueueData.find(s => s._id === id);
 }
 
+// --- Unified API helper: handles 401 redirect, 403/409 feedback ---
+async function apiFetch(url, options = {}) {
+    const res = await fetch(url, {
+        ...options,
+        headers: {
+            ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+            'x-drive-id': activeDriveId,
+            ...(options.headers || {})
+        }
+    });
+
+    if (res.status === 401) {
+        const nextUrl = encodeURIComponent(window.location.pathname + window.location.search);
+        window.location.replace(`/login?next=${nextUrl}`);
+        return null;
+    }
+
+    if (res.status === 409) {
+        const err = await res.json().catch(() => ({}));
+        await showModal({
+            title: 'Already Updated',
+            desc: err.error || 'This candidate was updated by another coordinator. Refreshing queue.',
+            infoOnly: true
+        });
+        await loadQueue();
+        return null;
+    }
+
+    if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        await showModal({
+            title: res.status === 403 ? 'Access Denied' : 'Request Failed',
+            desc: err.error || `Request failed (${res.status}).`,
+            infoOnly: true
+        });
+        return null;
+    }
+
+    return res;
+}
+
 async function initializeDashboard() {
     const savedTheme = localStorage.getItem('theme');
     if (savedTheme === 'dark') {
@@ -108,14 +149,15 @@ async function saveCompanyDetails() {
     const company = document.getElementById('company-name-input').value || 'Placement Drive';
     const date = document.getElementById('drive-date-input').value;
 
-    await fetch('/set-company', {
+    const res = await apiFetch('/set-company', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ company, date, driveId: activeDriveId })
     });
 
-    initializeDashboard();
-    closeCompanyModal();
+    if (res) {
+        initializeDashboard();
+        closeCompanyModal();
+    }
 }
 
 function openAddCandidateModal() {
@@ -138,9 +180,8 @@ async function addStudent() {
 
     if (rawName.trim() !== '') {
         const formattedName = toTitleCase(rawName);
-        await fetch('/add-student', {
+        const res = await apiFetch('/add-student', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
                 driveId: activeDriveId,
                 prn,
@@ -150,7 +191,7 @@ async function addStudent() {
                 status: 'unmarked'
             })
         });
-        closeAddCandidateModal();
+        if (res) closeAddCandidateModal();
     } else {
         alert('Name is required!');
     }
@@ -205,17 +246,20 @@ function handleExcelUpload() {
 
                 if (confirmUpload) {
                     statusDiv.innerText = 'Processing pipeline...';
-                    await fetch('/add-bulk-students', {
+                    const res = await apiFetch('/add-bulk-students', {
                         method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({ driveId: activeDriveId, students: studentsToUpload })
                     });
-                    statusDiv.innerText = 'Upload Complete!';
-                    setTimeout(() => {
+                    if (res) {
+                        statusDiv.innerText = 'Upload Complete!';
+                        setTimeout(() => {
+                            statusDiv.classList.add('hidden');
+                            statusDiv.innerText = '';
+                        }, 3000);
+                        await loadQueue();
+                    } else {
                         statusDiv.classList.add('hidden');
-                        statusDiv.innerText = '';
-                    }, 3000);
-                    await loadQueue();
+                    }
                 } else {
                     statusDiv.classList.add('hidden');
                 }
@@ -390,6 +434,7 @@ function renderQueueRows(data) {
 async function loadQueue() {
     try {
         const res = await fetch(`/get-queue${driveQuery}`);
+        if (!res.ok) return;
         const data = await res.json();
         globalQueueData = data;
         renderQueueRows(globalQueueData);
@@ -555,50 +600,55 @@ async function submitOverride() {
     if (!currentOverrideStudentId) return;
 
     const studentId = currentOverrideStudentId;
+    const student = getStudentById(studentId);
     const target = document.getElementById('override-target').value;
     const newStatus = document.getElementById('override-status').value;
 
-    await fetch('/override-status', {
+    const res = await apiFetch('/override-status', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ studentId, target, newStatus })
+        body: JSON.stringify({
+            driveId: activeDriveId,
+            studentId,
+            target,
+            newStatus,
+            expectedVersion: student ? student.__v : undefined
+        })
     });
 
     closeOverrideModal();
-    openPanel(studentId);
+    if (res) openPanel(studentId);
 }
 
 // --- Action API Calls ---
 async function sendAction(studentId, action) {
-    const res = await fetch('/update-status', {
+    const student = getStudentById(studentId);
+    const res = await apiFetch('/update-status', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ studentId, action })
+        body: JSON.stringify({
+            driveId: activeDriveId,
+            studentId,
+            action,
+            expectedVersion: student ? student.__v : undefined
+        })
     });
 
-    if (res.status === 409) {
-        const err = await res.json().catch(() => ({}));
-        await showModal({
-            title: 'Already Updated',
-            desc: err.error || 'This candidate was updated by another action.',
-            infoOnly: true
-        });
-        await loadQueue();
-        return;
-    }
-
-    if (!document.getElementById('control-panel').classList.contains('hidden')) {
+    if (res && !document.getElementById('control-panel').classList.contains('hidden')) {
         setTimeout(() => openPanel(studentId), 50);
     }
 }
 
 async function saveFinalStatus(studentId, status) {
-    await fetch('/update-final-status', {
+    const student = getStudentById(studentId);
+    const res = await apiFetch('/update-final-status', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ studentId, finalStatus: status })
+        body: JSON.stringify({
+            driveId: activeDriveId,
+            studentId,
+            finalStatus: status,
+            expectedVersion: student ? student.__v : undefined
+        })
     });
-    setTimeout(() => openPanel(studentId), 50);
+    if (res) setTimeout(() => openPanel(studentId), 50);
 }
 
 async function remove(studentId) {
@@ -610,7 +660,7 @@ async function remove(studentId) {
         confirmText: 'Remove'
     });
     if (confirmDel) {
-        await fetch(`/remove-student/${studentId}`, { method: 'DELETE' });
+        await apiFetch(`/remove-student/${studentId}${driveQuery}`, { method: 'DELETE' });
     }
 }
 
@@ -627,10 +677,14 @@ async function editPath(studentId) {
         confirmText: 'Save Path'
     });
     if (newPath !== null && newPath.trim() !== '') {
-        await fetch('/edit-student', {
+        await apiFetch('/edit-student', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ studentId, newPath })
+            body: JSON.stringify({
+                driveId: activeDriveId,
+                studentId,
+                newPath,
+                expectedVersion: student.__v
+            })
         });
     }
 }
@@ -640,9 +694,8 @@ async function resetSystem() {
     if (confirmFirst) {
         const password = await showModal({ title: 'Confirm Wipe', desc: 'Type the word RESET to confirm:', type: 'prompt', danger: true, confirmText: 'Wipe System' });
         if (password === 'RESET') {
-            await fetch('/reset-all', {
+            await apiFetch('/reset-all', {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ driveId: activeDriveId })
             });
         }
@@ -663,17 +716,21 @@ function filterQueue() {
 function toggleStats() {
     const statsContainer = document.getElementById('stats-container');
     if (statsContainer) {
-        if (statsContainer.style.display === 'none') {
-            statsContainer.style.display = 'block';
-        } else {
-            statsContainer.style.display = 'none';
-        }
+        statsContainer.style.display = statsContainer.style.display === 'none' ? 'block' : 'none';
     }
 }
 
 // --- Socket.io: Room-scoped Delta Updates ---
 const socket = io();
 socket.emit('joinDrive', activeDriveId);
+
+socket.on('authError', async (payload) => {
+    await showModal({
+        title: 'Realtime Access Error',
+        desc: payload?.error || 'Could not join this drive room.',
+        infoOnly: true
+    });
+});
 
 function upsertStudentDelta(student) {
     if (!student || !student._id) return;

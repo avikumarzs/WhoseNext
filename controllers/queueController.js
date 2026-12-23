@@ -1,16 +1,18 @@
 const mongoose = require('mongoose');
 const Student = require('../models/Student');
 
-// Helper Function
+const MAX_BULK_ROWS = 1000;
+const ALLOWED_FINAL_STATUSES = ['Pending', 'Selected', 'Rejected', 'Put on Hold'];
+const ALLOWED_ACTIONS = ['call', 'absent', 'waiting', 'hold', 'pass', 'fail'];
+const ALLOWED_OVERRIDE_STATUSES = ['pending', 'passed', 'failed', 'hold'];
+
 const toTitleCase = (str) => {
     if (!str) return '';
     return str.toLowerCase().split(' ').map(word => word.charAt(0).toUpperCase() + word.slice(1)).join(' ');
 };
 
-// Helper: Validate MongoDB ObjectId
 const isValidId = (id) => mongoose.Types.ObjectId.isValid(id);
 
-// Helper: Resolve driveId consistently (never returns null -> prevents cross-tenant leaks)
 const resolveDriveId = (req) => {
     if (req.driveId) return req.driveId;
     const raw = (req.body && req.body.driveId)
@@ -19,10 +21,17 @@ const resolveDriveId = (req) => {
     return raw ? String(raw).trim() : 'default';
 };
 
-// Helper: Emit strictly to the drive's Socket.io room
 const emitDriveEvent = (io, driveId, event, payload) => {
     if (!io || !driveId) return;
     io.to(`drive:${driveId}`).emit(event, payload);
+};
+
+const parsePathArray = (rawPath, fallback = 'Waiting Area') => {
+    const str = String(rawPath || fallback).slice(0, 500);
+    const parts = str.includes(',')
+        ? str.split(',').map(s => s.trim().slice(0, 80)).filter(Boolean)
+        : [str.trim().slice(0, 80)].filter(Boolean);
+    return parts.length ? parts.slice(0, 20) : [fallback];
 };
 
 exports.getQueue = async (req, res) => {
@@ -98,24 +107,21 @@ exports.getStats = async (req, res) => {
 
 exports.addStudent = async (req, res) => {
     try {
-        const { prn, name, branch, room, status } = req.body;
-        if (!name || !name.trim()) {
+        const { prn, name, branch, room, status } = req.body || {};
+        if (!name || !String(name).trim()) {
             return res.status(400).json({ error: 'Name is required' });
         }
 
         const driveId = resolveDriveId(req);
-        const roomStr = String(room || 'Waiting Area');
-        const pathArray = roomStr.includes(',')
-            ? roomStr.split(',').map(s => s.trim()).filter(Boolean)
-            : [roomStr.trim()];
+        const pathArray = parsePathArray(room, 'Waiting Area');
 
         const student = await Student.create({
             driveId,
-            prn: prn ? String(prn).trim() : 'N/A',
-            name: toTitleCase(name.trim()),
-            branch: branch ? String(branch).trim() : 'N/A',
-            path: pathArray.length ? pathArray : ['Waiting Area'],
-            status: status || 'unmarked'
+            prn: prn ? String(prn).trim().slice(0, 64) : 'N/A',
+            name: toTitleCase(String(name).trim().slice(0, 120)),
+            branch: branch ? String(branch).trim().slice(0, 64) : 'N/A',
+            path: pathArray,
+            status: ['unmarked', 'waiting', 'hold', 'interviewing', 'absent'].includes(status) ? status : 'unmarked'
         });
 
         const io = req.app.get('io');
@@ -130,29 +136,25 @@ exports.addStudent = async (req, res) => {
 
 exports.addBulkStudents = async (req, res) => {
     try {
-        const { students } = req.body;
-        if (!students || !Array.isArray(students) || students.length === 0) {
+        const { students } = req.body || {};
+        if (!Array.isArray(students) || students.length === 0) {
             return res.status(400).json({ error: 'No students provided' });
+        }
+        if (students.length > MAX_BULK_ROWS) {
+            return res.status(400).json({ error: `Bulk upload exceeds limit of ${MAX_BULK_ROWS} rows` });
         }
 
         const driveId = resolveDriveId(req);
         const formattedStudents = students
             .filter(st => st && st.name && String(st.name).trim() !== '')
-            .map(st => {
-                const roomStr = String(st.room || 'Waiting Area');
-                const pathArray = roomStr.includes(',')
-                    ? roomStr.split(',').map(s => s.trim()).filter(Boolean)
-                    : [roomStr.trim()];
-
-                return {
-                    driveId,
-                    prn: String(st.prn || 'N/A').trim(),
-                    name: toTitleCase(String(st.name).trim()),
-                    branch: String(st.branch || 'N/A').trim(),
-                    path: pathArray.length ? pathArray : ['Waiting Area'],
-                    status: st.status || 'unmarked'
-                };
-            });
+            .map(st => ({
+                driveId,
+                prn: String(st.prn || 'N/A').trim().slice(0, 64),
+                name: toTitleCase(String(st.name).trim().slice(0, 120)),
+                branch: String(st.branch || 'N/A').trim().slice(0, 64),
+                path: parsePathArray(st.room, 'Waiting Area'),
+                status: ['unmarked', 'waiting', 'hold', 'interviewing', 'absent'].includes(st.status) ? st.status : 'unmarked'
+            }));
 
         if (formattedStudents.length === 0) {
             return res.status(400).json({ error: 'No valid student rows found' });
@@ -171,7 +173,7 @@ exports.addBulkStudents = async (req, res) => {
 exports.editStudent = async (req, res) => {
     try {
         const driveId = resolveDriveId(req);
-        const { studentId, newPath } = req.body;
+        const { studentId, newPath, expectedVersion } = req.body || {};
         if (!isValidId(studentId)) {
             return res.status(400).json({ error: 'Invalid studentId' });
         }
@@ -179,17 +181,27 @@ exports.editStudent = async (req, res) => {
             return res.status(400).json({ error: 'newPath is required' });
         }
 
-        const pathArray = String(newPath).includes(',')
-            ? String(newPath).split(',').map(s => s.trim()).filter(Boolean)
-            : [String(newPath).trim()];
+        const pathArray = parsePathArray(newPath);
+        const filter = { _id: studentId, driveId };
+        if (typeof expectedVersion === 'number' && Number.isInteger(expectedVersion)) {
+            filter.__v = expectedVersion;
+        }
 
         const student = await Student.findOneAndUpdate(
-            { _id: studentId, driveId },
-            { $set: { path: pathArray } },
+            filter,
+            {
+                $set: { path: pathArray, currentStep: 0 },
+                $inc: { __v: 1 }
+            },
             { new: true }
         );
 
-        if (!student) return res.status(404).json({ error: 'Student not found in this drive' });
+        if (!student) {
+            const exists = await Student.exists({ _id: studentId, driveId });
+            return exists
+                ? res.status(409).json({ error: 'Candidate path changed concurrently. Refresh and retry.' })
+                : res.status(404).json({ error: 'Student not found in this drive' });
+        }
 
         const io = req.app.get('io');
         emitDriveEvent(io, driveId, 'studentUpdated', student);
@@ -204,42 +216,46 @@ exports.editStudent = async (req, res) => {
 exports.updateStatus = async (req, res) => {
     try {
         const driveId = resolveDriveId(req);
-        const { studentId, action } = req.body;
+        const { studentId, action, expectedVersion } = req.body || {};
         if (!isValidId(studentId)) {
             return res.status(400).json({ error: 'Invalid studentId' });
         }
-
-        const allowedActions = ['call', 'absent', 'waiting', 'hold', 'pass', 'fail'];
-        if (!allowedActions.includes(action)) {
+        if (!ALLOWED_ACTIONS.includes(action)) {
             return res.status(400).json({ error: 'Invalid action' });
         }
 
         const current = await Student.findOne({ _id: studentId, driveId }).lean();
         if (!current) return res.status(404).json({ error: 'Student not found in this drive' });
 
+        if (typeof expectedVersion === 'number' && Number.isInteger(expectedVersion) && current.__v !== expectedVersion) {
+            return res.status(409).json({ error: 'Candidate state changed concurrently. Refresh and retry.' });
+        }
+
         const currentRoom = current.path[current.currentStep] || 'Unknown';
         const io = req.app.get('io');
 
         if (action === 'pass' || action === 'fail') {
-            // Atomic CAS guard: must match both interviewing status AND exact currentStep snapshot
             const resultString = action === 'pass' ? 'Selected' : 'Rejected';
-            const nextStep = action === 'pass' && current.currentStep < current.path.length - 1
+            const hasMoreRounds = current.currentStep < current.path.length - 1;
+            const nextStep = action === 'pass' && hasMoreRounds
                 ? current.currentStep + 1
                 : current.currentStep;
             const nextStatus = action === 'fail'
                 ? 'rejected'
-                : (current.currentStep < current.path.length - 1 ? 'waiting' : 'completed');
+                : (hasMoreRounds ? 'waiting' : 'completed');
 
             const updated = await Student.findOneAndUpdate(
                 {
                     _id: studentId,
                     driveId,
                     status: 'interviewing',
-                    currentStep: current.currentStep
+                    currentStep: current.currentStep,
+                    __v: current.__v ?? 0
                 },
                 {
                     $push: { history: { room: currentRoom, result: resultString } },
-                    $set: { currentStep: nextStep, status: nextStatus }
+                    $set: { currentStep: nextStep, status: nextStatus },
+                    $inc: { __v: 1 }
                 },
                 { new: true }
             );
@@ -261,12 +277,21 @@ exports.updateStatus = async (req, res) => {
         };
 
         const updated = await Student.findOneAndUpdate(
-            { _id: studentId, driveId },
-            { $set: { status: statusMap[action] } },
+            {
+                _id: studentId,
+                driveId,
+                __v: current.__v ?? 0
+            },
+            {
+                $set: { status: statusMap[action] },
+                $inc: { __v: 1 }
+            },
             { new: true }
         );
 
-        if (!updated) return res.status(404).json({ error: 'Student not found in this drive' });
+        if (!updated) {
+            return res.status(409).json({ error: 'Candidate state changed concurrently. Refresh and retry.' });
+        }
 
         if (action === 'call') {
             emitDriveEvent(io, driveId, 'playChime', { driveId, studentId: updated._id, room: currentRoom });
@@ -283,23 +308,34 @@ exports.updateStatus = async (req, res) => {
 exports.updateFinalStatus = async (req, res) => {
     try {
         const driveId = resolveDriveId(req);
-        const { studentId, finalStatus } = req.body;
+        const { studentId, finalStatus, expectedVersion } = req.body || {};
         if (!isValidId(studentId)) {
             return res.status(400).json({ error: 'Invalid studentId' });
         }
-
-        const allowedFinal = ['Pending', 'Selected', 'Rejected', 'Put on Hold'];
-        if (!allowedFinal.includes(finalStatus)) {
+        if (!ALLOWED_FINAL_STATUSES.includes(finalStatus)) {
             return res.status(400).json({ error: 'Invalid finalStatus' });
         }
 
+        const filter = { _id: studentId, driveId };
+        if (typeof expectedVersion === 'number' && Number.isInteger(expectedVersion)) {
+            filter.__v = expectedVersion;
+        }
+
         const student = await Student.findOneAndUpdate(
-            { _id: studentId, driveId },
-            { $set: { finalStatus } },
+            filter,
+            {
+                $set: { finalStatus },
+                $inc: { __v: 1 }
+            },
             { new: true }
         );
 
-        if (!student) return res.status(404).json({ error: 'Student not found in this drive' });
+        if (!student) {
+            const exists = await Student.exists({ _id: studentId, driveId });
+            return exists
+                ? res.status(409).json({ error: 'Final status changed concurrently. Refresh and retry.' })
+                : res.status(404).json({ error: 'Student not found in this drive' });
+        }
 
         const io = req.app.get('io');
         emitDriveEvent(io, driveId, 'studentUpdated', student);
@@ -351,27 +387,35 @@ exports.resetAll = async (req, res) => {
     }
 };
 
-// --- MASTER OVERRIDE FUNCTION (drive-scoped, ID-based & sparse-array safe) ---
 exports.overrideStatus = async (req, res) => {
     try {
         const driveId = resolveDriveId(req);
-        const { studentId, target, newStatus } = req.body;
+        const { studentId, target, newStatus, expectedVersion } = req.body || {};
         if (!isValidId(studentId)) {
             return res.status(400).json({ error: 'Invalid studentId' });
+        }
+        if (!ALLOWED_OVERRIDE_STATUSES.includes(newStatus)) {
+            return res.status(400).json({ error: 'Invalid newStatus' });
         }
 
         const student = await Student.findOne({ _id: studentId, driveId });
         if (!student) return res.status(404).json({ error: 'Student not found in this drive' });
 
+        if (typeof expectedVersion === 'number' && Number.isInteger(expectedVersion) && student.__v !== expectedVersion) {
+            return res.status(409).json({ error: 'Candidate changed concurrently. Refresh and retry.' });
+        }
+
         if (target === 'final') {
-            if (newStatus === 'pending') student.finalStatus = 'Pending';
-            else if (newStatus === 'passed') student.finalStatus = 'Selected';
-            else if (newStatus === 'failed') student.finalStatus = 'Rejected';
-            else if (newStatus === 'hold') student.finalStatus = 'Put on Hold';
-            else return res.status(400).json({ error: 'Invalid newStatus' });
+            const verdictMap = {
+                pending: 'Pending',
+                passed: 'Selected',
+                failed: 'Rejected',
+                hold: 'Put on Hold'
+            };
+            student.finalStatus = verdictMap[newStatus];
         } else {
-            const roundIdx = parseInt(target, 10);
-            if (Number.isNaN(roundIdx) || roundIdx < 0 || roundIdx >= student.path.length) {
+            const roundIdx = Number.isInteger(target) ? target : parseInt(String(target), 10);
+            if (!Number.isInteger(roundIdx) || roundIdx < 0 || roundIdx >= student.path.length) {
                 return res.status(400).json({ error: 'Invalid round target' });
             }
 
@@ -405,19 +449,22 @@ exports.overrideStatus = async (req, res) => {
                 student.history = priorHistory;
                 student.currentStep = roundIdx;
                 student.status = 'rejected';
-            } else {
-                return res.status(400).json({ error: 'Invalid newStatus' });
             }
 
             student.markModified('history');
         }
 
+        student.increment();
         await student.save();
+
         const io = req.app.get('io');
         emitDriveEvent(io, driveId, 'studentUpdated', student);
         emitDriveEvent(io, driveId, 'queueUpdated', { driveId });
         res.json({ success: true, student });
     } catch (err) {
+        if (err && err.name === 'VersionError') {
+            return res.status(409).json({ error: 'Candidate changed concurrently. Refresh and retry.' });
+        }
         console.error('Override Error:', err);
         res.status(500).json({ error: 'Internal Server Error' });
     }

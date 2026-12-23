@@ -1,5 +1,10 @@
 const mongoose = require('mongoose');
 
+const HistoryEntrySchema = new mongoose.Schema({
+    room: { type: String, required: true, trim: true },
+    result: { type: String, required: true, enum: ['Selected', 'Rejected'] }
+}, { _id: false });
+
 const StudentSchema = new mongoose.Schema({
     driveId: { type: String, default: 'default', trim: true, index: true },
     prn: { type: String, default: 'N/A', trim: true },
@@ -12,9 +17,16 @@ const StudentSchema = new mongoose.Schema({
         default: 'unmarked',
         enum: ['unmarked', 'waiting', 'interviewing', 'hold', 'completed', 'rejected', 'absent', 'finished']
     },
-    history: [{ room: String, result: String }],
-    finalStatus: { type: String, default: 'Pending' }
-}, { timestamps: true });
+    history: { type: [HistoryEntrySchema], default: [] },
+    finalStatus: {
+        type: String,
+        default: 'Pending',
+        enum: ['Pending', 'Selected', 'Rejected', 'Put on Hold']
+    }
+}, {
+    timestamps: true,
+    optimisticConcurrency: true
+});
 
 // Compound indexes for drive-scoped queue filtering, deterministic sorting, and PRN lookups
 StudentSchema.index({ driveId: 1, status: 1, _id: 1 });
