@@ -3,6 +3,7 @@ const Student = require('../models/Student');
 const xlsx = require('xlsx');
 
 const resolveDriveId = (req) => {
+    if (req.driveId) return req.driveId;
     const raw = (req.body && req.body.driveId)
         || (req.query && req.query.driveId)
         || req.headers['x-drive-id'];
@@ -10,12 +11,8 @@ const resolveDriveId = (req) => {
 };
 
 const emitDriveEvent = (io, driveId, event, payload) => {
-    if (!io) return;
-    if (driveId) {
-        io.to(`drive:${driveId}`).emit(event, payload);
-    } else {
-        io.emit(event, payload);
-    }
+    if (!io || !driveId) return;
+    io.to(`drive:${driveId}`).emit(event, payload);
 };
 
 exports.getCompany = async (req, res) => {

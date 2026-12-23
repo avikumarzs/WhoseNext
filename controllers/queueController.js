@@ -10,31 +10,28 @@ const toTitleCase = (str) => {
 // Helper: Validate MongoDB ObjectId
 const isValidId = (id) => mongoose.Types.ObjectId.isValid(id);
 
-// Helper: Resolve driveId consistently across query, body, and headers
+// Helper: Resolve driveId consistently (never returns null -> prevents cross-tenant leaks)
 const resolveDriveId = (req) => {
+    if (req.driveId) return req.driveId;
     const raw = (req.body && req.body.driveId)
         || (req.query && req.query.driveId)
         || req.headers['x-drive-id'];
-    return raw ? String(raw).trim() : null;
+    return raw ? String(raw).trim() : 'default';
 };
 
-// Helper: Emit strictly to the drive's Socket.io room when driveId is present
+// Helper: Emit strictly to the drive's Socket.io room
 const emitDriveEvent = (io, driveId, event, payload) => {
-    if (!io) return;
-    if (driveId) {
-        io.to(`drive:${driveId}`).emit(event, payload);
-    } else {
-        io.emit(event, payload);
-    }
+    if (!io || !driveId) return;
+    io.to(`drive:${driveId}`).emit(event, payload);
 };
 
 exports.getQueue = async (req, res) => {
     try {
         const driveId = resolveDriveId(req);
-        const filter = { status: { $ne: 'finished' } };
-        if (driveId) filter.driveId = driveId;
-
-        const students = await Student.find(filter)
+        const students = await Student.find({
+            driveId,
+            status: { $ne: 'finished' }
+        })
             .sort({ _id: 1 })
             .lean();
         res.json(students);
@@ -47,11 +44,8 @@ exports.getQueue = async (req, res) => {
 exports.getStats = async (req, res) => {
     try {
         const driveId = resolveDriveId(req);
-        const matchStage = { status: { $ne: 'finished' } };
-        if (driveId) matchStage.driveId = driveId;
-
         const [summary] = await Student.aggregate([
-            { $match: matchStage },
+            { $match: { driveId, status: { $ne: 'finished' } } },
             {
                 $addFields: {
                     pathLen: { $size: { $ifNull: ['$path', []] } },
@@ -109,7 +103,7 @@ exports.addStudent = async (req, res) => {
             return res.status(400).json({ error: 'Name is required' });
         }
 
-        const driveId = resolveDriveId(req) || 'default';
+        const driveId = resolveDriveId(req);
         const roomStr = String(room || 'Waiting Area');
         const pathArray = roomStr.includes(',')
             ? roomStr.split(',').map(s => s.trim()).filter(Boolean)
@@ -125,8 +119,8 @@ exports.addStudent = async (req, res) => {
         });
 
         const io = req.app.get('io');
-        emitDriveEvent(io, student.driveId, 'studentAdded', student);
-        emitDriveEvent(io, student.driveId, 'queueUpdated', { driveId: student.driveId });
+        emitDriveEvent(io, driveId, 'studentAdded', student);
+        emitDriveEvent(io, driveId, 'queueUpdated', { driveId });
         res.status(201).json({ message: 'Added', student });
     } catch (err) {
         console.error('addStudent Error:', err);
@@ -141,7 +135,7 @@ exports.addBulkStudents = async (req, res) => {
             return res.status(400).json({ error: 'No students provided' });
         }
 
-        const driveId = resolveDriveId(req) || 'default';
+        const driveId = resolveDriveId(req);
         const formattedStudents = students
             .filter(st => st && st.name && String(st.name).trim() !== '')
             .map(st => {
@@ -176,6 +170,7 @@ exports.addBulkStudents = async (req, res) => {
 
 exports.editStudent = async (req, res) => {
     try {
+        const driveId = resolveDriveId(req);
         const { studentId, newPath } = req.body;
         if (!isValidId(studentId)) {
             return res.status(400).json({ error: 'Invalid studentId' });
@@ -188,17 +183,17 @@ exports.editStudent = async (req, res) => {
             ? String(newPath).split(',').map(s => s.trim()).filter(Boolean)
             : [String(newPath).trim()];
 
-        const student = await Student.findByIdAndUpdate(
-            studentId,
+        const student = await Student.findOneAndUpdate(
+            { _id: studentId, driveId },
             { $set: { path: pathArray } },
             { new: true }
         );
 
-        if (!student) return res.status(404).json({ error: 'Student not found' });
+        if (!student) return res.status(404).json({ error: 'Student not found in this drive' });
 
         const io = req.app.get('io');
-        emitDriveEvent(io, student.driveId, 'studentUpdated', student);
-        emitDriveEvent(io, student.driveId, 'queueUpdated', { driveId: student.driveId });
+        emitDriveEvent(io, driveId, 'studentUpdated', student);
+        emitDriveEvent(io, driveId, 'queueUpdated', { driveId });
         res.json({ message: 'Updated', student });
     } catch (err) {
         console.error('editStudent Error:', err);
@@ -208,6 +203,7 @@ exports.editStudent = async (req, res) => {
 
 exports.updateStatus = async (req, res) => {
     try {
+        const driveId = resolveDriveId(req);
         const { studentId, action } = req.body;
         if (!isValidId(studentId)) {
             return res.status(400).json({ error: 'Invalid studentId' });
@@ -218,14 +214,14 @@ exports.updateStatus = async (req, res) => {
             return res.status(400).json({ error: 'Invalid action' });
         }
 
-        const current = await Student.findById(studentId).lean();
-        if (!current) return res.status(404).json({ error: 'Student not found' });
+        const current = await Student.findOne({ _id: studentId, driveId }).lean();
+        if (!current) return res.status(404).json({ error: 'Student not found in this drive' });
 
         const currentRoom = current.path[current.currentStep] || 'Unknown';
         const io = req.app.get('io');
 
         if (action === 'pass' || action === 'fail') {
-            // Atomic conditional guard: only transition if still interviewing
+            // Atomic CAS guard: must match both interviewing status AND exact currentStep snapshot
             const resultString = action === 'pass' ? 'Selected' : 'Rejected';
             const nextStep = action === 'pass' && current.currentStep < current.path.length - 1
                 ? current.currentStep + 1
@@ -235,7 +231,12 @@ exports.updateStatus = async (req, res) => {
                 : (current.currentStep < current.path.length - 1 ? 'waiting' : 'completed');
 
             const updated = await Student.findOneAndUpdate(
-                { _id: studentId, status: 'interviewing' },
+                {
+                    _id: studentId,
+                    driveId,
+                    status: 'interviewing',
+                    currentStep: current.currentStep
+                },
                 {
                     $push: { history: { room: currentRoom, result: resultString } },
                     $set: { currentStep: nextStep, status: nextStatus }
@@ -244,11 +245,11 @@ exports.updateStatus = async (req, res) => {
             );
 
             if (!updated) {
-                return res.status(409).json({ error: 'Candidate is no longer interviewing (concurrent update)' });
+                return res.status(409).json({ error: 'Candidate state changed concurrently. Refresh and retry.' });
             }
 
-            emitDriveEvent(io, updated.driveId, 'studentUpdated', updated);
-            emitDriveEvent(io, updated.driveId, 'queueUpdated', { driveId: updated.driveId });
+            emitDriveEvent(io, driveId, 'studentUpdated', updated);
+            emitDriveEvent(io, driveId, 'queueUpdated', { driveId });
             return res.json({ success: true, student: updated });
         }
 
@@ -259,17 +260,19 @@ exports.updateStatus = async (req, res) => {
             hold: 'hold'
         };
 
-        const updated = await Student.findByIdAndUpdate(
-            studentId,
+        const updated = await Student.findOneAndUpdate(
+            { _id: studentId, driveId },
             { $set: { status: statusMap[action] } },
             { new: true }
         );
 
+        if (!updated) return res.status(404).json({ error: 'Student not found in this drive' });
+
         if (action === 'call') {
-            emitDriveEvent(io, updated.driveId, 'playChime', { studentId: updated._id, room: currentRoom });
+            emitDriveEvent(io, driveId, 'playChime', { driveId, studentId: updated._id, room: currentRoom });
         }
-        emitDriveEvent(io, updated.driveId, 'studentUpdated', updated);
-        emitDriveEvent(io, updated.driveId, 'queueUpdated', { driveId: updated.driveId });
+        emitDriveEvent(io, driveId, 'studentUpdated', updated);
+        emitDriveEvent(io, driveId, 'queueUpdated', { driveId });
         res.json({ success: true, student: updated });
     } catch (err) {
         console.error('updateStatus Error:', err);
@@ -279,22 +282,28 @@ exports.updateStatus = async (req, res) => {
 
 exports.updateFinalStatus = async (req, res) => {
     try {
+        const driveId = resolveDriveId(req);
         const { studentId, finalStatus } = req.body;
         if (!isValidId(studentId)) {
             return res.status(400).json({ error: 'Invalid studentId' });
         }
 
-        const student = await Student.findByIdAndUpdate(
-            studentId,
+        const allowedFinal = ['Pending', 'Selected', 'Rejected', 'Put on Hold'];
+        if (!allowedFinal.includes(finalStatus)) {
+            return res.status(400).json({ error: 'Invalid finalStatus' });
+        }
+
+        const student = await Student.findOneAndUpdate(
+            { _id: studentId, driveId },
             { $set: { finalStatus } },
             { new: true }
         );
 
-        if (!student) return res.status(404).json({ error: 'Student not found' });
+        if (!student) return res.status(404).json({ error: 'Student not found in this drive' });
 
         const io = req.app.get('io');
-        emitDriveEvent(io, student.driveId, 'studentUpdated', student);
-        emitDriveEvent(io, student.driveId, 'queueUpdated', { driveId: student.driveId });
+        emitDriveEvent(io, driveId, 'studentUpdated', student);
+        emitDriveEvent(io, driveId, 'queueUpdated', { driveId });
         res.json({ success: true, student });
     } catch (err) {
         console.error('updateFinalStatus Error:', err);
@@ -304,17 +313,18 @@ exports.updateFinalStatus = async (req, res) => {
 
 exports.removeStudent = async (req, res) => {
     try {
+        const driveId = resolveDriveId(req);
         const { id } = req.params;
         if (!isValidId(id)) {
             return res.status(400).json({ error: 'Invalid studentId' });
         }
 
-        const deleted = await Student.findByIdAndDelete(id);
-        if (!deleted) return res.status(404).json({ error: 'Student not found' });
+        const deleted = await Student.findOneAndDelete({ _id: id, driveId });
+        if (!deleted) return res.status(404).json({ error: 'Student not found in this drive' });
 
         const io = req.app.get('io');
-        emitDriveEvent(io, deleted.driveId, 'studentRemoved', { _id: deleted._id, driveId: deleted.driveId });
-        emitDriveEvent(io, deleted.driveId, 'queueUpdated', { driveId: deleted.driveId });
+        emitDriveEvent(io, driveId, 'studentRemoved', { _id: deleted._id, driveId });
+        emitDriveEvent(io, driveId, 'queueUpdated', { driveId });
         res.json({ message: 'Removed' });
     } catch (err) {
         console.error('removeStudent Error:', err);
@@ -325,46 +335,46 @@ exports.removeStudent = async (req, res) => {
 exports.resetAll = async (req, res) => {
     try {
         const driveId = resolveDriveId(req);
-        const filter = driveId ? { driveId } : {};
-        await Student.deleteMany(filter);
+        if (!driveId) {
+            return res.status(400).json({ error: 'driveId is required to reset a drive' });
+        }
+
+        await Student.deleteMany({ driveId });
 
         const io = req.app.get('io');
-        emitDriveEvent(io, driveId, 'queueReset', { driveId: driveId || null });
-        emitDriveEvent(io, driveId, 'queueUpdated', { driveId: driveId || null });
-        res.json({ message: 'Reset' });
+        emitDriveEvent(io, driveId, 'queueReset', { driveId });
+        emitDriveEvent(io, driveId, 'queueUpdated', { driveId });
+        res.json({ message: 'Reset', driveId });
     } catch (err) {
         console.error('resetAll Error:', err);
         res.status(500).json({ error: 'Failed to reset system' });
     }
 };
 
-// --- MASTER OVERRIDE FUNCTION (ID-based & sparse-array safe) ---
+// --- MASTER OVERRIDE FUNCTION (drive-scoped, ID-based & sparse-array safe) ---
 exports.overrideStatus = async (req, res) => {
     try {
+        const driveId = resolveDriveId(req);
         const { studentId, target, newStatus } = req.body;
         if (!isValidId(studentId)) {
             return res.status(400).json({ error: 'Invalid studentId' });
         }
 
-        const student = await Student.findById(studentId);
-        if (!student) return res.status(404).json({ error: 'Student not found' });
+        const student = await Student.findOne({ _id: studentId, driveId });
+        if (!student) return res.status(404).json({ error: 'Student not found in this drive' });
 
-        // OVERRIDE FINAL VERDICT
         if (target === 'final') {
             if (newStatus === 'pending') student.finalStatus = 'Pending';
             else if (newStatus === 'passed') student.finalStatus = 'Selected';
             else if (newStatus === 'failed') student.finalStatus = 'Rejected';
             else if (newStatus === 'hold') student.finalStatus = 'Put on Hold';
             else return res.status(400).json({ error: 'Invalid newStatus' });
-        }
-        // OVERRIDE A SPECIFIC INTERVIEW ROUND
-        else {
+        } else {
             const roundIdx = parseInt(target, 10);
             if (Number.isNaN(roundIdx) || roundIdx < 0 || roundIdx >= student.path.length) {
                 return res.status(400).json({ error: 'Invalid round target' });
             }
 
-            // Rewind history cleanly to prevent sparse arrays
             const priorHistory = Array.isArray(student.history)
                 ? student.history.slice(0, roundIdx).filter(Boolean)
                 : [];
@@ -404,8 +414,8 @@ exports.overrideStatus = async (req, res) => {
 
         await student.save();
         const io = req.app.get('io');
-        emitDriveEvent(io, student.driveId, 'studentUpdated', student);
-        emitDriveEvent(io, student.driveId, 'queueUpdated', { driveId: student.driveId });
+        emitDriveEvent(io, driveId, 'studentUpdated', student);
+        emitDriveEvent(io, driveId, 'queueUpdated', { driveId });
         res.json({ success: true, student });
     } catch (err) {
         console.error('Override Error:', err);

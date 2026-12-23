@@ -3,6 +3,7 @@ const express = require('express');
 const http = require('http');
 const socketIo = require('socket.io');
 const connectDB = require('./config/db');
+const { parseCookies, verifySessionToken, COOKIE_NAME } = require('./middleware/auth');
 
 // Import Routes
 const viewRoutes = require('./routes/viewRoutes');
@@ -18,11 +19,48 @@ app.set('io', io);
 // Connect to Database
 connectDB();
 
-// Socket.io: Room isolation per drive
+// Middleware (parse JSON + cookies before routes)
+app.use(express.json({ limit: '2mb' }));
+app.use((req, res, next) => {
+    req.cookies = parseCookies(req.headers.cookie || '');
+    next();
+});
+
+// Block direct unauthenticated access to admin.html static file
+app.get('/admin.html', (req, res) => res.redirect('/admin'));
+app.use(express.static('public'));
+
+// Socket.io: Handshake auth + room-spoofing guard
+io.use((socket, next) => {
+    const cookies = parseCookies(socket.handshake.headers.cookie || '');
+    const token = cookies[COOKIE_NAME];
+    socket.data.user = token ? verifySessionToken(token) : null;
+    next();
+});
+
 io.on('connection', (socket) => {
     socket.on('joinDrive', (driveId) => {
-        const room = `drive:${String(driveId || 'default').trim()}`;
-        socket.join(room);
+        const cleanDriveId = String(driveId || '').trim();
+        if (!cleanDriveId) return;
+
+        const user = socket.data.user;
+        const allowed = Array.isArray(user?.allowedDriveIds) ? user.allowedDriveIds : [];
+        const isSuperAdmin = user?.role === 'superadmin';
+
+        // Authenticated coordinators can only join drives they own
+        if (user && !isSuperAdmin && !allowed.includes(cleanDriveId)) {
+            socket.emit('authError', { error: 'Forbidden drive room' });
+            return;
+        }
+
+        // Unauthenticated display clients can only join explicit public display rooms
+        // (or keep 'default' for legacy display tabs until you add a display token)
+        if (!user && cleanDriveId !== 'default') {
+            socket.emit('authError', { error: 'Authentication required for drive room' });
+            return;
+        }
+
+        socket.join(`drive:${cleanDriveId}`);
     });
 });
 
@@ -44,10 +82,6 @@ if (process.env.REDIS_URL) {
         }
     })();
 }
-
-// Middleware
-app.use(express.static('public'));
-app.use(express.json());
 
 // Mount Routes
 app.use('/', viewRoutes);
