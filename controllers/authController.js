@@ -43,6 +43,12 @@ function buildSessionPayload(user) {
     };
 }
 
+function getClearCookieOptions(req) {
+    const opts = getSessionCookieOptions(req);
+    const { maxAge, ...clearOpts } = opts;
+    return clearOpts;
+}
+
 exports.register = async (req, res) => {
     try {
         const { name, email, password, driveId, inviteCode } = req.body || {};
@@ -124,22 +130,14 @@ exports.login = async (req, res) => {
 };
 
 exports.logout = (req, res) => {
-    res.clearCookie(COOKIE_NAME, {
-        httpOnly: true,
-        sameSite: 'lax',
-        path: '/'
-    });
+    res.clearCookie(COOKIE_NAME, getClearCookieOptions(req));
     res.json({ message: 'Logged out' });
 };
 
 exports.logoutAll = async (req, res) => {
     try {
         await User.findByIdAndUpdate(req.user.userId, { $inc: { tokenVersion: 1 } });
-        res.clearCookie(COOKIE_NAME, {
-            httpOnly: true,
-            sameSite: 'lax',
-            path: '/'
-        });
+        res.clearCookie(COOKIE_NAME, getClearCookieOptions(req));
         res.json({ message: 'Logged out from all sessions' });
     } catch (err) {
         console.error('LogoutAll Error:', err);

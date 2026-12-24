@@ -4,6 +4,7 @@ const http = require('http');
 const crypto = require('crypto');
 const socketIo = require('socket.io');
 const connectDB = require('./config/db');
+const User = require('./models/User');
 const { parseCookies, verifySessionToken, COOKIE_NAME } = require('./middleware/auth');
 
 // Import Routes
@@ -11,6 +12,8 @@ const viewRoutes = require('./routes/viewRoutes');
 const apiRoutes = require('./routes/apiRoutes');
 
 const app = express();
+app.set('trust proxy', 1);
+
 const server = http.createServer(app);
 const io = socketIo(server);
 
@@ -19,6 +22,15 @@ app.set('io', io);
 
 // Connect to Database
 connectDB();
+
+// Baseline security headers
+app.use((req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    next();
+});
 
 // Middleware (parse JSON + cookies before routes)
 app.use(express.json({ limit: '2mb' }));
@@ -52,12 +64,39 @@ function timingSafeMatch(a, b) {
     return crypto.timingSafeEqual(bufA, bufB);
 }
 
-// Socket.io: Handshake auth + room-spoofing guard
-io.use((socket, next) => {
-    const cookies = parseCookies(socket.handshake.headers.cookie || '');
-    const token = cookies[COOKIE_NAME];
-    socket.data.user = token ? verifySessionToken(token) : null;
-    next();
+// Socket.io: Handshake auth + tokenVersion revocation check + room-spoofing guard
+io.use(async (socket, next) => {
+    try {
+        const cookies = parseCookies(socket.handshake.headers.cookie || '');
+        const token = cookies[COOKIE_NAME];
+        const session = token ? verifySessionToken(token) : null;
+
+        if (!session || !session.userId) {
+            socket.data.user = null;
+            return next();
+        }
+
+        const dbUser = await User.findById(session.userId)
+            .select('role allowedDriveIds tokenVersion')
+            .lean();
+
+        if (!dbUser || (session.tokenVersion ?? 0) !== (dbUser.tokenVersion ?? 0)) {
+            socket.data.user = null;
+            return next();
+        }
+
+        socket.data.user = {
+            ...session,
+            role: dbUser.role,
+            allowedDriveIds: dbUser.allowedDriveIds,
+            tokenVersion: dbUser.tokenVersion ?? 0
+        };
+        next();
+    } catch (err) {
+        console.error('Socket auth error:', err);
+        socket.data.user = null;
+        next();
+    }
 });
 
 io.on('connection', (socket) => {
@@ -113,6 +152,17 @@ if (process.env.REDIS_URL) {
 // Mount Routes
 app.use('/', viewRoutes);
 app.use('/', apiRoutes);
+
+// Centralized Express error handler
+app.use((err, req, res, next) => {
+    console.error('Unhandled Express Error:', err);
+    if (res.headersSent) return next(err);
+    const status = err.status || err.statusCode || 500;
+    const message = process.env.NODE_ENV === 'production' && status >= 500
+        ? 'Internal server error'
+        : (err.message || 'Request failed');
+    res.status(status).json({ error: message });
+});
 
 // Start Server
 const PORT = process.env.PORT || 3001;

@@ -3,9 +3,14 @@ const User = require('../models/User');
 
 const COOKIE_NAME = 'whosenext_session';
 const SESSION_TTL_MS = 1000 * 60 * 60 * 12; // 12 hours
+const DEV_FALLBACK_SECRET = 'dev-only-change-session-secret-in-prod';
 
 function getSessionSecret() {
-    return process.env.SESSION_SECRET || 'dev-only-change-session-secret-in-prod';
+    const secret = process.env.SESSION_SECRET;
+    if (process.env.NODE_ENV === 'production' && (!secret || secret === DEV_FALLBACK_SECRET)) {
+        throw new Error('SESSION_SECRET must be set to a strong value in production');
+    }
+    return secret || DEV_FALLBACK_SECRET;
 }
 
 function parseCookies(cookieHeader = '') {
@@ -147,6 +152,13 @@ function requireDriveAccess(req, res, next) {
     next();
 }
 
+function resolveClientIp(req) {
+    if (req.app && req.app.get('trust proxy')) {
+        return (req.ip || req.socket?.remoteAddress || 'unknown').toString().trim();
+    }
+    return (req.socket?.remoteAddress || req.ip || 'unknown').toString().trim();
+}
+
 function createRateLimiter({ windowMs = 15 * 60 * 1000, max = 20, message = 'Too many requests, try again later.' } = {}) {
     const hits = new Map();
 
@@ -159,7 +171,7 @@ function createRateLimiter({ windowMs = 15 * 60 * 1000, max = 20, message = 'Too
     timer.unref?.();
 
     return (req, res, next) => {
-        const ip = (req.headers['x-forwarded-for'] || req.ip || 'unknown').toString().split(',')[0].trim();
+        const ip = resolveClientIp(req);
         const key = `${ip}:${req.path}`;
         const now = Date.now();
         const entry = hits.get(key);
