@@ -129,6 +129,9 @@ exports.addStudent = async (req, res) => {
         emitDriveEvent(io, driveId, 'queueUpdated', { driveId });
         res.status(201).json({ message: 'Added', student });
     } catch (err) {
+        if (err && err.code === 11000) {
+            return res.status(409).json({ error: 'Duplicate candidate in this drive' });
+        }
         console.error('addStudent Error:', err);
         res.status(500).json({ error: 'Failed to add student' });
     }
@@ -160,10 +163,34 @@ exports.addBulkStudents = async (req, res) => {
             return res.status(400).json({ error: 'No valid student rows found' });
         }
 
-        const inserted = await Student.insertMany(formattedStudents, { ordered: false });
         const io = req.app.get('io');
-        emitDriveEvent(io, driveId, 'queueUpdated', { driveId, bulkCount: inserted.length });
-        res.status(201).json({ message: 'Bulk upload successful', count: inserted.length });
+        try {
+            const inserted = await Student.insertMany(formattedStudents, { ordered: false });
+            emitDriveEvent(io, driveId, 'queueUpdated', { driveId, bulkCount: inserted.length });
+            return res.status(201).json({ message: 'Bulk upload successful', count: inserted.length });
+        } catch (bulkErr) {
+            const insertedCount = Array.isArray(bulkErr?.insertedDocs)
+                ? bulkErr.insertedDocs.length
+                : (bulkErr?.result?.nInserted ?? 0);
+            const writeErrors = Array.isArray(bulkErr?.writeErrors) ? bulkErr.writeErrors : [];
+            const allDupes = writeErrors.length > 0 && writeErrors.every(e => e.code === 11000);
+
+            if (allDupes && insertedCount > 0) {
+                emitDriveEvent(io, driveId, 'queueUpdated', { driveId, bulkCount: insertedCount });
+                return res.status(207).json({
+                    message: 'Bulk upload partially completed; duplicates skipped',
+                    count: insertedCount,
+                    skippedDuplicates: writeErrors.length
+                });
+            }
+            if (allDupes && insertedCount === 0) {
+                return res.status(409).json({
+                    error: 'All uploaded rows already exist in this drive',
+                    skippedDuplicates: writeErrors.length
+                });
+            }
+            throw bulkErr;
+        }
     } catch (err) {
         console.error('Bulk Upload Error:', err);
         res.status(500).json({ error: 'Failed to process excel data' });
@@ -375,12 +402,12 @@ exports.resetAll = async (req, res) => {
             return res.status(400).json({ error: 'driveId is required to reset a drive' });
         }
 
-        await Student.deleteMany({ driveId });
+        const result = await Student.deleteMany({ driveId });
 
         const io = req.app.get('io');
         emitDriveEvent(io, driveId, 'queueReset', { driveId });
         emitDriveEvent(io, driveId, 'queueUpdated', { driveId });
-        res.json({ message: 'Reset', driveId });
+        res.json({ message: 'Reset', driveId, deletedCount: result.deletedCount ?? 0 });
     } catch (err) {
         console.error('resetAll Error:', err);
         res.status(500).json({ error: 'Failed to reset system' });

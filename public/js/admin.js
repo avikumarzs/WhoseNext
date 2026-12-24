@@ -2,10 +2,24 @@
 const activeDriveId = new URLSearchParams(window.location.search).get('driveId') || 'default';
 const driveQuery = `?driveId=${encodeURIComponent(activeDriveId)}`;
 
-// --- Helper Function: Title Case Formatter ---
+// --- Helper Functions ---
 function toTitleCase(str) {
     if (!str) return '';
     return str.toLowerCase().split(' ').map(word => word.charAt(0).toUpperCase() + word.slice(1)).join(' ');
+}
+
+function escapeHtml(value) {
+    return String(value ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+function safeJsId(value) {
+    const str = String(value ?? '');
+    return /^[a-fA-F0-9]{24}$/.test(str) ? str : '';
 }
 
 // Store queue data globally for the panel & drill-down modals
@@ -251,11 +265,16 @@ function handleExcelUpload() {
                         body: JSON.stringify({ driveId: activeDriveId, students: studentsToUpload })
                     });
                     if (res) {
-                        statusDiv.innerText = 'Upload Complete!';
+                        const result = await res.json().catch(() => ({}));
+                        if (res.status === 207) {
+                            statusDiv.innerText = `Added ${result.count ?? 0}, skipped ${result.skippedDuplicates ?? 0} duplicates.`;
+                        } else {
+                            statusDiv.innerText = 'Upload Complete!';
+                        }
                         setTimeout(() => {
                             statusDiv.classList.add('hidden');
                             statusDiv.innerText = '';
-                        }, 3000);
+                        }, 4000);
                         await loadQueue();
                     } else {
                         statusDiv.classList.add('hidden');
@@ -288,7 +307,8 @@ function computeStatsFromCache() {
     const waitingCount = data.filter(s => s.status && (s.status.toLowerCase() === 'waiting' || s.status.toLowerCase() === 'hold')).length;
     const completedCount = data.filter(s => {
         if (s.status === 'absent') return false;
-        const isCompletedPath = s.currentStep >= s.path.length;
+        const pathArr = Array.isArray(s.path) ? s.path : [];
+        const isCompletedPath = s.currentStep >= pathArr.length;
         return isCompletedPath || s.status === 'completed' || s.status === 'rejected';
     }).length;
     const totalCount = data.filter(s => s.status !== 'absent').length;
@@ -333,7 +353,8 @@ function openStatModal(category) {
     } else if (category === 'completed') {
         filtered = data.filter(s => {
             if (s.status === 'absent') return false;
-            const isCompletedPath = s.currentStep >= s.path.length;
+            const pathArr = Array.isArray(s.path) ? s.path : [];
+            const isCompletedPath = s.currentStep >= pathArr.length;
             return isCompletedPath || s.status === 'completed' || s.status === 'rejected';
         });
         title = 'Completed Pipeline';
@@ -349,9 +370,9 @@ function openStatModal(category) {
         filtered.forEach(s => {
             list.innerHTML += `
                 <tr style="border-bottom: 1px solid var(--border);">
-                    <td style="padding: 12px 10px; font-family: monospace; font-size: 0.85rem; color: var(--text-muted);">${s.prn || 'N/A'}</td>
-                    <td class="align-left" style="padding: 12px 10px; font-weight: 700; font-size: 0.9rem;">${s.name}</td>
-                    <td style="padding: 12px 10px; color: var(--text-muted); font-size: 0.85rem;">${s.branch || 'N/A'}</td>
+                    <td style="padding: 12px 10px; font-family: monospace; font-size: 0.85rem; color: var(--text-muted);">${escapeHtml(s.prn || 'N/A')}</td>
+                    <td class="align-left" style="padding: 12px 10px; font-weight: 700; font-size: 0.9rem;">${escapeHtml(s.name)}</td>
+                    <td style="padding: 12px 10px; color: var(--text-muted); font-size: 0.85rem;">${escapeHtml(s.branch || 'N/A')}</td>
                 </tr>
             `;
         });
@@ -377,45 +398,49 @@ function renderQueueRows(data) {
     data.forEach(s => {
         const currentStatus = s.status ? s.status.toLowerCase() : 'unmarked';
         if (currentStatus === 'absent') return;
+        const jsId = safeJsId(s._id);
+        if (!jsId) return;
         visibleCount++;
 
-        const isCompletedPath = s.currentStep >= s.path.length;
+        const pathArr = Array.isArray(s.path) ? s.path : [];
+        const isCompletedPath = s.currentStep >= pathArr.length;
         const isDone = (isCompletedPath || currentStatus === 'completed' || currentStatus === 'rejected');
 
         const pathDisplay = `<div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center; padding: 4px 0;">` +
-            s.path.map((room, idx) => {
-                if (isDone) return `<span style="background:var(--surface-hover); color:var(--text-muted); padding:5px 12px; border-radius:8px; font-size:0.85rem;">${room}</span>`;
-                if (idx < s.currentStep) return `<span style="background:var(--success); color:white; padding:5px 12px; border-radius:8px; font-size:0.85rem;">${room} ✓</span>`;
-                if (idx === s.currentStep) return `<span style="background:var(--accent); color:white; padding:5px 12px; border-radius:8px; font-size:0.85rem; font-weight:bold; box-shadow:0 2px 8px rgba(0,0,0,0.15);">👉 ${room}</span>`;
-                return `<span style="background:var(--surface-hover); color:var(--text-muted); padding:5px 12px; border-radius:8px; font-size:0.85rem;">${room}</span>`;
+            pathArr.map((room, idx) => {
+                const safeRoom = escapeHtml(room);
+                if (isDone) return `<span style="background:var(--surface-hover); color:var(--text-muted); padding:5px 12px; border-radius:8px; font-size:0.85rem;">${safeRoom}</span>`;
+                if (idx < s.currentStep) return `<span style="background:var(--success); color:white; padding:5px 12px; border-radius:8px; font-size:0.85rem;">${safeRoom} ✓</span>`;
+                if (idx === s.currentStep) return `<span style="background:var(--accent); color:white; padding:5px 12px; border-radius:8px; font-size:0.85rem; font-weight:bold; box-shadow:0 2px 8px rgba(0,0,0,0.15);">👉 ${safeRoom}</span>`;
+                return `<span style="background:var(--surface-hover); color:var(--text-muted); padding:5px 12px; border-radius:8px; font-size:0.85rem;">${safeRoom}</span>`;
             }).join('<span style="color:var(--text-muted); font-size:1rem; font-weight:bold;">→</span>')
             + `</div>`;
 
         let statusText = 'Waiting';
         if (isDone) { statusText = 'Completed'; }
         else if (currentStatus === 'interviewing') {
-            const currentRoom = s.path[s.currentStep] || 'Room';
-            statusText = `Inside ${currentRoom}`;
+            const currentRoom = pathArr[s.currentStep] || 'Room';
+            statusText = `Inside ${escapeHtml(currentRoom)}`;
         }
 
         let attendanceHtml = '';
         if (currentStatus === 'unmarked') {
             attendanceHtml = `
                 <div style="display:flex; justify-content:center; gap:10px;">
-                    <button type="button" title="Present" style="background:var(--success); color:white; border:none; border-radius:50%; width:32px; height:32px; display:flex; align-items:center; justify-content:center; cursor:pointer; transition:0.2s;" onclick="sendAction('${s._id}', 'waiting')">${tickSvg}</button>
-                    <button type="button" title="Absent" style="background:var(--danger); color:white; border:none; border-radius:50%; width:32px; height:32px; display:flex; align-items:center; justify-content:center; cursor:pointer; transition:0.2s;" onclick="markAbsent('${s._id}')">${crossSvg}</button>
+                    <button type="button" title="Present" style="background:var(--success); color:white; border:none; border-radius:50%; width:32px; height:32px; display:flex; align-items:center; justify-content:center; cursor:pointer; transition:0.2s;" onclick="sendAction('${jsId}', 'waiting')">${tickSvg}</button>
+                    <button type="button" title="Absent" style="background:var(--danger); color:white; border:none; border-radius:50%; width:32px; height:32px; display:flex; align-items:center; justify-content:center; cursor:pointer; transition:0.2s;" onclick="markAbsent('${jsId}')">${crossSvg}</button>
                 </div>
             `;
         } else {
             attendanceHtml = `<span style="color:var(--success); font-weight:bold; font-size:0.85rem; padding: 4px 10px; background: rgba(0,255,0,0.1); border-radius: 20px;">✓ Marked</span>`;
         }
 
-        const manageHtml = `<button type="button" onclick="openPanel('${s._id}')" style="padding: 6px 14px; background: transparent; border: 1px solid var(--border); color: var(--text-main); border-radius: 6px; cursor: pointer; transition: 0.2s; font-weight: 600; font-size: 0.85rem;" onmouseover="this.style.background='var(--surface-hover)'" onmouseout="this.style.background='transparent'">Open ↗</button>`;
+        const manageHtml = `<button type="button" onclick="openPanel('${jsId}')" style="padding: 6px 14px; background: transparent; border: 1px solid var(--border); color: var(--text-main); border-radius: 6px; cursor: pointer; transition: 0.2s; font-weight: 600; font-size: 0.85rem;" onmouseover="this.style.background='var(--surface-hover)'" onmouseout="this.style.background='transparent'">Open ↗</button>`;
 
         list.innerHTML += `<tr>
-            <td style="padding: 16px 10px; font-family: monospace; color: var(--text-muted); letter-spacing: 0.5px;">${s.prn || 'N/A'}</td>
-            <td class="align-left" style="padding: 16px 10px; font-weight:800;">${s.name}</td>
-            <td style="padding: 16px 10px; color:var(--text-muted); font-size:0.9rem;">${s.branch || 'N/A'}</td>
+            <td style="padding: 16px 10px; font-family: monospace; color: var(--text-muted); letter-spacing: 0.5px;">${escapeHtml(s.prn || 'N/A')}</td>
+            <td class="align-left" style="padding: 16px 10px; font-weight:800;">${escapeHtml(s.name)}</td>
+            <td style="padding: 16px 10px; color:var(--text-muted); font-size:0.9rem;">${escapeHtml(s.branch || 'N/A')}</td>
             <td style="padding: 16px 10px;">${pathDisplay}</td>
             <td style="padding: 16px 10px; font-weight: 500;">${statusText}</td>
             <td style="padding: 16px 10px;">${attendanceHtml}</td>
@@ -436,7 +461,7 @@ async function loadQueue() {
         const res = await fetch(`/get-queue${driveQuery}`);
         if (!res.ok) return;
         const data = await res.json();
-        globalQueueData = data;
+        globalQueueData = Array.isArray(data) ? data : [];
         renderQueueRows(globalQueueData);
         refreshStats();
 
@@ -469,13 +494,17 @@ async function markAbsent(studentId) {
 function openPanel(studentId) {
     const s = getStudentById(studentId);
     if (!s) return;
+    const jsId = safeJsId(s._id);
+    if (!jsId) return;
 
     sessionStorage.setItem('openPanelStudentId', s._id);
 
+    const pathArr = Array.isArray(s.path) ? s.path : [];
     const currentStatus = s.status ? s.status.toLowerCase() : 'unmarked';
-    const isCompletedPath = s.currentStep >= s.path.length;
+    const isCompletedPath = s.currentStep >= pathArr.length;
     const isDone = (isCompletedPath || currentStatus === 'completed' || currentStatus === 'rejected');
-    const currentRoom = s.path[s.currentStep] || 'Finish';
+    const currentRoom = pathArr[s.currentStep] || 'Finish';
+    const safeCurrentRoom = escapeHtml(currentRoom);
 
     document.getElementById('panel-name').innerText = s.name;
     document.getElementById('panel-room').innerText = isDone ? 'Pipeline Completed' : `Currently: ${currentRoom}`;
@@ -489,7 +518,7 @@ function openPanel(studentId) {
             <div style="display:flex; flex-direction:column; gap:10px; font-size:0.9rem;">
     `;
 
-    s.path.forEach((room, idx) => {
+    pathArr.forEach((room, idx) => {
         let stepStatus = ''; let color = 'var(--text-muted)'; let icon = '⚪';
         if (isDone) {
             stepStatus = idx < s.currentStep ? 'Passed' : (idx === s.currentStep ? (s.status === 'rejected' ? 'Rejected' : 'Completed') : 'Skipped');
@@ -505,8 +534,8 @@ function openPanel(studentId) {
 
         historyHtml += `
             <div style="display:flex; justify-content:space-between; align-items:center; padding-bottom: 8px; border-bottom: 1px solid rgba(0,0,0,0.05);">
-                <span style="color:${color}; font-weight:${idx === s.currentStep && !isDone ? 'bold' : 'normal'};">${icon} &nbsp;${room}</span>
-                <span style="font-size:0.7rem; font-weight: bold; text-transform: uppercase; background:rgba(0,0,0,0.04); padding:3px 8px; border-radius:6px; color:${color};">${stepStatus}</span>
+                <span style="color:${color}; font-weight:${idx === s.currentStep && !isDone ? 'bold' : 'normal'};">${icon} &nbsp;${escapeHtml(room)}</span>
+                <span style="font-size:0.7rem; font-weight: bold; text-transform: uppercase; background:rgba(0,0,0,0.04); padding:3px 8px; border-radius:6px; color:${color};">${escapeHtml(stepStatus)}</span>
             </div>
         `;
     });
@@ -521,7 +550,7 @@ function openPanel(studentId) {
             actionButtonsHtml = `
                 <div style="text-align:center; padding: 15px; background: rgba(0,0,0,0.02); border-radius: 12px; margin-bottom: 15px; border: 1px solid var(--border);">
                     <span style="color:var(--text-muted); font-size: 0.75rem; text-transform: uppercase; font-weight: 700; display:block; margin-bottom: 5px;">Final Verdict</span>
-                    <span style="color:var(--text-main); font-size: 1.2rem; font-weight: 800; margin-bottom: 8px; display:block;">🔒 ${currentFinal}</span>
+                    <span style="color:var(--text-main); font-size: 1.2rem; font-weight: 800; margin-bottom: 8px; display:block;">🔒 ${escapeHtml(currentFinal)}</span>
                     <span style="font-size: 0.75rem; color: var(--warning); display:block;">Locked. Use Rewrite Status to modify.</span>
                 </div>`;
         } else {
@@ -531,24 +560,24 @@ function openPanel(studentId) {
                     <span style="color:var(--text-main); font-size: 1.2rem; font-weight: 800; margin-bottom: 15px; display:block;">Pending</span>
 
                     <div style="display:flex; gap:8px; justify-content:center; width: 100%;">
-                        <button type="button" class="btn-done" style="flex:1; padding:10px 5px !important; font-size:0.75rem !important;" onclick="saveFinalStatus('${s._id}', 'Selected');">🌟 Selected</button>
-                        <button type="button" class="btn-del" style="flex:1; padding:10px 5px !important; font-size:0.75rem !important;" onclick="saveFinalStatus('${s._id}', 'Rejected');">❌ Rejected</button>
-                        <button type="button" class="btn-primary" style="flex:1; padding:10px 5px !important; font-size:0.75rem !important; background:var(--warning); color:black;" onclick="saveFinalStatus('${s._id}', 'Put on Hold');">⏸️ Hold</button>
+                        <button type="button" class="btn-done" style="flex:1; padding:10px 5px !important; font-size:0.75rem !important;" onclick="saveFinalStatus('${jsId}', 'Selected');">🌟 Selected</button>
+                        <button type="button" class="btn-del" style="flex:1; padding:10px 5px !important; font-size:0.75rem !important;" onclick="saveFinalStatus('${jsId}', 'Rejected');">❌ Rejected</button>
+                        <button type="button" class="btn-primary" style="flex:1; padding:10px 5px !important; font-size:0.75rem !important; background:var(--warning); color:black;" onclick="saveFinalStatus('${jsId}', 'Put on Hold');">⏸️ Hold</button>
                     </div>
                 </div>`;
         }
     }
     else if (currentStatus === 'waiting') {
-        actionButtonsHtml = `<button type="button" class="btn-call" onclick="sendAction('${s._id}', 'call');">📢 Call In to ${currentRoom}</button>`;
+        actionButtonsHtml = `<button type="button" class="btn-call" onclick="sendAction('${jsId}', 'call');">📢 Call In to ${safeCurrentRoom}</button>`;
     }
     else if (currentStatus === 'hold') {
-        actionButtonsHtml = `<button type="button" class="btn-call" style="background:var(--success);" onclick="sendAction('${s._id}', 'call');">▶️ Resume in ${currentRoom}</button>`;
+        actionButtonsHtml = `<button type="button" class="btn-call" style="background:var(--success);" onclick="sendAction('${jsId}', 'call');">▶️ Resume in ${safeCurrentRoom}</button>`;
     }
     else if (currentStatus === 'interviewing') {
         actionButtonsHtml = `
-            <button type="button" class="btn-done" onclick="sendAction('${s._id}', 'pass');">✅ Mark Passed</button>
-            <button type="button" class="btn-del" onclick="sendAction('${s._id}', 'fail');">👎 Mark Rejected</button>
-            <button type="button" class="btn-primary" style="background:var(--warning); color:black;" onclick="sendAction('${s._id}', 'hold');">⏸️ Put on Hold</button>
+            <button type="button" class="btn-done" onclick="sendAction('${jsId}', 'pass');">✅ Mark Passed</button>
+            <button type="button" class="btn-del" onclick="sendAction('${jsId}', 'fail');">👎 Mark Rejected</button>
+            <button type="button" class="btn-primary" style="background:var(--warning); color:black;" onclick="sendAction('${jsId}', 'hold');">⏸️ Put on Hold</button>
         `;
     } else {
         actionButtonsHtml = `<div style="text-align:center; background: rgba(0,0,0,0.02); border-radius: 8px; color:var(--text-muted); font-size: 0.85rem; font-style:italic; padding: 15px;">Mark candidate present on dashboard to unlock actions.</div>`;
@@ -557,9 +586,9 @@ function openPanel(studentId) {
     statusActionsDiv.innerHTML = historyHtml + actionButtonsHtml;
 
     adminActionsDiv.innerHTML = `
-        <button type="button" style="background: rgba(245, 158, 11, 0.1); color: var(--warning); border: 1px solid rgba(245, 158, 11, 0.2); border-radius: 8px; padding: 12px; font-weight: 600; cursor: pointer; transition: all 0.2s; width: 100%; margin-bottom: 10px;" onclick="openOverrideModal('${s._id}'); closePanel();" onmouseover="this.style.background='var(--warning)'; this.style.color='white'" onmouseout="this.style.background='rgba(245, 158, 11, 0.1)'; this.style.color='var(--warning)'">🔄 Rewrite Status</button>
-        <button type="button" style="background: var(--surface-hover); color: var(--text-main); border: 1px solid var(--border); border-radius: 8px; padding: 12px; font-weight: 600; cursor: pointer; transition: all 0.2s; box-shadow: 0 2px 5px rgba(0,0,0,0.05); width: 100%; margin-bottom: 10px;" onclick="editPath('${s._id}'); closePanel();" onmouseover="this.style.background='var(--border)'" onmouseout="this.style.background='var(--surface-hover)'">✏️ Rewrite Room Path</button>
-        <button type="button" style="background: rgba(255,0,0,0.05); color: var(--danger); border: 1px solid rgba(255,0,0,0.2); border-radius: 8px; padding: 12px; font-weight: 600; cursor: pointer; transition: all 0.2s; width: 100%;" onclick="remove('${s._id}'); closePanel();" onmouseover="this.style.background='var(--danger)'; this.style.color='white'" onmouseout="this.style.background='rgba(255,0,0,0.05)'; this.style.color='var(--danger)'">✕ Remove from Pipeline</button>
+        <button type="button" style="background: rgba(245, 158, 11, 0.1); color: var(--warning); border: 1px solid rgba(245, 158, 11, 0.2); border-radius: 8px; padding: 12px; font-weight: 600; cursor: pointer; transition: all 0.2s; width: 100%; margin-bottom: 10px;" onclick="openOverrideModal('${jsId}'); closePanel();" onmouseover="this.style.background='var(--warning)'; this.style.color='white'" onmouseout="this.style.background='rgba(245, 158, 11, 0.1)'; this.style.color='var(--warning)'">🔄 Rewrite Status</button>
+        <button type="button" style="background: var(--surface-hover); color: var(--text-main); border: 1px solid var(--border); border-radius: 8px; padding: 12px; font-weight: 600; cursor: pointer; transition: all 0.2s; box-shadow: 0 2px 5px rgba(0,0,0,0.05); width: 100%; margin-bottom: 10px;" onclick="editPath('${jsId}'); closePanel();" onmouseover="this.style.background='var(--border)'" onmouseout="this.style.background='var(--surface-hover)'">✏️ Rewrite Room Path</button>
+        <button type="button" style="background: rgba(255,0,0,0.05); color: var(--danger); border: 1px solid rgba(255,0,0,0.2); border-radius: 8px; padding: 12px; font-weight: 600; cursor: pointer; transition: all 0.2s; width: 100%;" onclick="remove('${jsId}'); closePanel();" onmouseover="this.style.background='var(--danger)'; this.style.color='white'" onmouseout="this.style.background='rgba(255,0,0,0.05)'; this.style.color='var(--danger)'">✕ Remove from Pipeline</button>
     `;
 
     document.getElementById('panel-overlay').classList.remove('hidden');
@@ -583,8 +612,9 @@ function openOverrideModal(studentId) {
     const targetSelect = document.getElementById('override-target');
     targetSelect.innerHTML = '';
 
-    s.path.forEach((room, idx) => {
-        targetSelect.innerHTML += `<option value="${idx}">Round ${idx + 1}: ${room}</option>`;
+    const pathArr = Array.isArray(s.path) ? s.path : [];
+    pathArr.forEach((room, idx) => {
+        targetSelect.innerHTML += `<option value="${idx}">Round ${idx + 1}: ${escapeHtml(room)}</option>`;
     });
     targetSelect.innerHTML += `<option value="final">Final Verdict</option>`;
 
@@ -668,7 +698,8 @@ async function editPath(studentId) {
     const student = getStudentById(studentId);
     if (!student) return;
 
-    const currentPathString = student.path.join(', ');
+    const pathArr = Array.isArray(student.path) ? student.path : [];
+    const currentPathString = pathArr.join(', ');
     const newPath = await showModal({
         title: `Edit Path: ${student.name}`,
         desc: 'Update the interview rooms (comma separated):',
