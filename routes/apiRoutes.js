@@ -4,16 +4,35 @@ const router = express.Router();
 const authController = require('../controllers/authController');
 const adminController = require('../controllers/adminController');
 const queueController = require('../controllers/queueController');
-const { requireAuth, requireDriveAccess } = require('../middleware/auth');
+const { requireAuth, requireDriveAccess, createRateLimiter } = require('../middleware/auth');
+
+const loginLimiter = createRateLimiter({
+    windowMs: 15 * 60 * 1000,
+    max: 15,
+    message: 'Too many login attempts. Please try again in 15 minutes.'
+});
+
+const registerLimiter = createRateLimiter({
+    windowMs: 60 * 60 * 1000,
+    max: 10,
+    message: 'Too many registration attempts. Please try again later.'
+});
+
+const forgotPasswordLimiter = createRateLimiter({
+    windowMs: 60 * 60 * 1000,
+    max: 10,
+    message: 'Too many password reset requests. Please try again later.'
+});
 
 // Health Check
 router.get('/health', (req, res) => res.status(200).send('OK'));
 
 // Auth Routes (DB-backed credentials + forgot/reset password)
-router.post('/api/auth/register', authController.register);
-router.post('/api/auth/login', authController.login);
+router.post('/api/auth/register', registerLimiter, authController.register);
+router.post('/api/auth/login', loginLimiter, authController.login);
 router.post('/api/auth/logout', authController.logout);
-router.post('/api/auth/forgot-password', authController.forgotPassword);
+router.post('/api/auth/logout-all', requireAuth, authController.logoutAll);
+router.post('/api/auth/forgot-password', forgotPasswordLimiter, authController.forgotPassword);
 router.post('/api/auth/reset-password', authController.resetPassword);
 router.get('/api/auth/me', requireAuth, authController.me);
 

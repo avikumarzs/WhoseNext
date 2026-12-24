@@ -25,9 +25,33 @@ function hashResetToken(rawToken) {
     return crypto.createHash('sha256').update(rawToken).digest('hex');
 }
 
+function timingSafeEqualsHex(a, b) {
+    if (typeof a !== 'string' || typeof b !== 'string') return false;
+    const bufA = Buffer.from(a, 'utf8');
+    const bufB = Buffer.from(b, 'utf8');
+    if (bufA.length !== bufB.length) return false;
+    return crypto.timingSafeEqual(bufA, bufB);
+}
+
+function buildSessionPayload(user) {
+    return {
+        userId: user._id.toString(),
+        email: user.email,
+        role: user.role,
+        allowedDriveIds: user.allowedDriveIds,
+        tokenVersion: user.tokenVersion ?? 0
+    };
+}
+
 exports.register = async (req, res) => {
     try {
-        const { name, email, password, driveId } = req.body || {};
+        const { name, email, password, driveId, inviteCode } = req.body || {};
+
+        const requiredInvite = process.env.REGISTRATION_INVITE_CODE;
+        if (requiredInvite && !timingSafeEqualsHex(String(inviteCode || ''), String(requiredInvite))) {
+            return res.status(403).json({ error: 'Invalid or missing registration invite code' });
+        }
+
         if (!name || !email || !password || String(password).length < 8) {
             return res.status(400).json({ error: 'Name, email, and password (min 8 chars) are required' });
         }
@@ -44,15 +68,11 @@ exports.register = async (req, res) => {
             email: normalizedEmail,
             passwordHash: hashPassword(String(password)),
             role: 'coordinator',
-            allowedDriveIds: [initialDrive]
+            allowedDriveIds: [initialDrive],
+            tokenVersion: 0
         });
 
-        const token = signSessionToken({
-            userId: user._id.toString(),
-            email: user.email,
-            role: user.role,
-            allowedDriveIds: user.allowedDriveIds
-        });
+        const token = signSessionToken(buildSessionPayload(user));
 
         res.cookie(COOKIE_NAME, token, getSessionCookieOptions(req));
         res.status(201).json({
@@ -61,7 +81,8 @@ exports.register = async (req, res) => {
                 name: user.name,
                 email: user.email,
                 role: user.role,
-                allowedDriveIds: user.allowedDriveIds
+                allowedDriveIds: user.allowedDriveIds,
+                tokenVersion: user.tokenVersion
             }
         });
     } catch (err) {
@@ -83,12 +104,7 @@ exports.login = async (req, res) => {
             return res.status(401).json({ error: 'Invalid credentials' });
         }
 
-        const token = signSessionToken({
-            userId: user._id.toString(),
-            email: user.email,
-            role: user.role,
-            allowedDriveIds: user.allowedDriveIds
-        });
+        const token = signSessionToken(buildSessionPayload(user));
 
         res.cookie(COOKIE_NAME, token, getSessionCookieOptions(req));
         res.json({
@@ -97,7 +113,8 @@ exports.login = async (req, res) => {
                 name: user.name,
                 email: user.email,
                 role: user.role,
-                allowedDriveIds: user.allowedDriveIds
+                allowedDriveIds: user.allowedDriveIds,
+                tokenVersion: user.tokenVersion ?? 0
             }
         });
     } catch (err) {
@@ -113,6 +130,21 @@ exports.logout = (req, res) => {
         path: '/'
     });
     res.json({ message: 'Logged out' });
+};
+
+exports.logoutAll = async (req, res) => {
+    try {
+        await User.findByIdAndUpdate(req.user.userId, { $inc: { tokenVersion: 1 } });
+        res.clearCookie(COOKIE_NAME, {
+            httpOnly: true,
+            sameSite: 'lax',
+            path: '/'
+        });
+        res.json({ message: 'Logged out from all sessions' });
+    } catch (err) {
+        console.error('LogoutAll Error:', err);
+        res.status(500).json({ error: 'Failed to revoke sessions' });
+    }
 };
 
 exports.forgotPassword = async (req, res) => {
@@ -157,17 +189,17 @@ exports.resetPassword = async (req, res) => {
 
         const user = await User.findOne({
             email: normalizedEmail,
-            resetTokenHash: tokenHash,
             resetTokenExpires: { $gt: new Date() }
         });
 
-        if (!user) {
+        if (!user || !user.resetTokenHash || !timingSafeEqualsHex(user.resetTokenHash, tokenHash)) {
             return res.status(400).json({ error: 'Invalid or expired reset token' });
         }
 
         user.passwordHash = hashPassword(String(newPassword));
         user.resetTokenHash = null;
         user.resetTokenExpires = null;
+        user.tokenVersion = (user.tokenVersion ?? 0) + 1; // Revoke all existing session cookies
         await user.save();
 
         res.json({ message: 'Password updated. You can now sign in.' });
@@ -180,7 +212,7 @@ exports.resetPassword = async (req, res) => {
 exports.me = async (req, res) => {
     try {
         const user = await User.findById(req.user.userId)
-            .select('name email role allowedDriveIds')
+            .select('name email role allowedDriveIds tokenVersion')
             .lean();
         if (!user) return res.status(404).json({ error: 'User not found' });
         res.json({ user });

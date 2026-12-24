@@ -1,6 +1,7 @@
 require('dotenv').config();
 const express = require('express');
 const http = require('http');
+const crypto = require('crypto');
 const socketIo = require('socket.io');
 const connectDB = require('./config/db');
 const { parseCookies, verifySessionToken, COOKIE_NAME } = require('./middleware/auth');
@@ -30,6 +31,27 @@ app.use((req, res, next) => {
 app.get('/admin.html', (req, res) => res.redirect('/admin'));
 app.use(express.static('public'));
 
+// Optional per-drive read-only TV display keys via env JSON:
+// DISPLAY_KEYS_JSON='{"drive-a":"secret-key-a","drive-b":"secret-key-b"}'
+function getDisplayKeysMap() {
+    const raw = process.env.DISPLAY_KEYS_JSON;
+    if (!raw) return {};
+    try {
+        const parsed = JSON.parse(raw);
+        return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch {
+        return {};
+    }
+}
+
+function timingSafeMatch(a, b) {
+    if (typeof a !== 'string' || typeof b !== 'string') return false;
+    const bufA = Buffer.from(a, 'utf8');
+    const bufB = Buffer.from(b, 'utf8');
+    if (bufA.length !== bufB.length) return false;
+    return crypto.timingSafeEqual(bufA, bufB);
+}
+
 // Socket.io: Handshake auth + room-spoofing guard
 io.use((socket, next) => {
     const cookies = parseCookies(socket.handshake.headers.cookie || '');
@@ -39,8 +61,10 @@ io.use((socket, next) => {
 });
 
 io.on('connection', (socket) => {
-    socket.on('joinDrive', (driveId) => {
-        const cleanDriveId = String(driveId || '').trim();
+    socket.on('joinDrive', (payload) => {
+        const isObj = payload && typeof payload === 'object';
+        const cleanDriveId = String(isObj ? payload.driveId : payload || '').trim();
+        const displayKey = isObj ? String(payload.displayKey || '').trim() : '';
         if (!cleanDriveId) return;
 
         const user = socket.data.user;
@@ -53,11 +77,14 @@ io.on('connection', (socket) => {
             return;
         }
 
-        // Unauthenticated display clients can only join explicit public display rooms
-        // (or keep 'default' for legacy display tabs until you add a display token)
+        // Unauthenticated display clients: allow 'default' or a matching per-drive displayKey
         if (!user && cleanDriveId !== 'default') {
-            socket.emit('authError', { error: 'Authentication required for drive room' });
-            return;
+            const displayKeys = getDisplayKeysMap();
+            const expectedKey = displayKeys[cleanDriveId];
+            if (!expectedKey || !timingSafeMatch(displayKey, String(expectedKey))) {
+                socket.emit('authError', { error: 'Authentication required for drive room' });
+                return;
+            }
         }
 
         socket.join(`drive:${cleanDriveId}`);

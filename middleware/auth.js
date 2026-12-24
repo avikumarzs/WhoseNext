@@ -1,4 +1,5 @@
 const crypto = require('crypto');
+const User = require('../models/User');
 
 const COOKIE_NAME = 'whosenext_session';
 const SESSION_TTL_MS = 1000 * 60 * 60 * 12; // 12 hours
@@ -83,17 +84,41 @@ function optionalAuth(req, res, next) {
     next();
 }
 
-function requireAuth(req, res, next) {
-    const cookies = req.cookies || parseCookies(req.headers.cookie || '');
-    const token = cookies[COOKIE_NAME];
-    const session = token ? verifySessionToken(token) : null;
+async function requireAuth(req, res, next) {
+    try {
+        const cookies = req.cookies || parseCookies(req.headers.cookie || '');
+        const token = cookies[COOKIE_NAME];
+        const session = token ? verifySessionToken(token) : null;
 
-    if (!session) {
-        return res.status(401).json({ error: 'Authentication required' });
+        if (!session || !session.userId) {
+            return res.status(401).json({ error: 'Authentication required' });
+        }
+
+        const dbUser = await User.findById(session.userId)
+            .select('role allowedDriveIds tokenVersion')
+            .lean();
+
+        if (!dbUser) {
+            return res.status(401).json({ error: 'Session no longer valid' });
+        }
+
+        const tokenVersion = session.tokenVersion ?? 0;
+        const dbVersion = dbUser.tokenVersion ?? 0;
+        if (tokenVersion !== dbVersion) {
+            return res.status(401).json({ error: 'Session revoked. Please sign in again.' });
+        }
+
+        req.user = {
+            ...session,
+            role: dbUser.role,
+            allowedDriveIds: dbUser.allowedDriveIds,
+            tokenVersion: dbVersion
+        };
+        next();
+    } catch (err) {
+        console.error('requireAuth Error:', err);
+        res.status(500).json({ error: 'Authentication check failed' });
     }
-
-    req.user = session;
-    next();
 }
 
 function requireDriveAccess(req, res, next) {
@@ -122,6 +147,36 @@ function requireDriveAccess(req, res, next) {
     next();
 }
 
+function createRateLimiter({ windowMs = 15 * 60 * 1000, max = 20, message = 'Too many requests, try again later.' } = {}) {
+    const hits = new Map();
+
+    const timer = setInterval(() => {
+        const now = Date.now();
+        for (const [key, entry] of hits.entries()) {
+            if (now > entry.resetAt) hits.delete(key);
+        }
+    }, Math.min(windowMs, 5 * 60 * 1000));
+    timer.unref?.();
+
+    return (req, res, next) => {
+        const ip = (req.headers['x-forwarded-for'] || req.ip || 'unknown').toString().split(',')[0].trim();
+        const key = `${ip}:${req.path}`;
+        const now = Date.now();
+        const entry = hits.get(key);
+
+        if (!entry || now > entry.resetAt) {
+            hits.set(key, { count: 1, resetAt: now + windowMs });
+            return next();
+        }
+
+        entry.count += 1;
+        if (entry.count > max) {
+            return res.status(429).json({ error: message });
+        }
+        next();
+    };
+}
+
 module.exports = {
     COOKIE_NAME,
     parseCookies,
@@ -130,5 +185,6 @@ module.exports = {
     getSessionCookieOptions,
     optionalAuth,
     requireAuth,
-    requireDriveAccess
+    requireDriveAccess,
+    createRateLimiter
 };
