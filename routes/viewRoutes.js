@@ -13,9 +13,11 @@ router.get('/login', (req, res) => {
 
 router.get('/admin', optionalAuth, (req, res) => {
     if (!req.user) {
-        const nextUrl = encodeURIComponent(req.originalUrl || '/admin');
-        return res.redirect(`/login?next=${nextUrl}`);
+        const rawNext = req.originalUrl || '/admin';
+        const safeNext = rawNext.startsWith('/') && !rawNext.startsWith('//') ? rawNext : '/admin';
+        return res.redirect(`/login?next=${encodeURIComponent(safeNext)}`);
     }
+    res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
     res.sendFile(path.join(__dirname, '../public', 'admin.html'));
 });
 

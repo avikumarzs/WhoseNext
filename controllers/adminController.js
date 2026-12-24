@@ -15,13 +15,20 @@ const emitDriveEvent = (io, driveId, event, payload) => {
     io.to(`drive:${driveId}`).emit(event, payload);
 };
 
+function sanitizeSpreadsheetCell(value) {
+    if (value === null || value === undefined) return '';
+    const str = String(value);
+    return /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
+}
+
 exports.getCompany = async (req, res) => {
     try {
         const driveId = resolveDriveId(req);
-        let config = await Config.findOne({ driveId }).lean();
-        if (!config) {
-            config = await Config.create({ driveId, companyName: 'Placement Drive', driveDate: '' });
-        }
+        const config = await Config.findOneAndUpdate(
+            { driveId },
+            { $setOnInsert: { driveId, companyName: 'Placement Drive', driveDate: '' } },
+            { upsert: true, new: true }
+        ).lean();
         res.json({ driveId, company: config.companyName, date: config.driveDate });
     } catch (err) {
         console.error('getCompany Error:', err);
@@ -32,14 +39,17 @@ exports.getCompany = async (req, res) => {
 exports.setCompany = async (req, res) => {
     try {
         const driveId = resolveDriveId(req);
-        const { company, date } = req.body;
+        const { company, date } = req.body || {};
+
+        const cleanCompany = company ? String(company).trim().slice(0, 120) : 'Placement Drive';
+        const cleanDate = date ? String(date).trim().slice(0, 40) : '';
 
         const config = await Config.findOneAndUpdate(
             { driveId },
             {
                 $set: {
-                    companyName: company ? String(company).trim() : 'Placement Drive',
-                    driveDate: date ? String(date).trim() : ''
+                    companyName: cleanCompany || 'Placement Drive',
+                    driveDate: cleanDate
                 }
             },
             { upsert: true, new: true }
@@ -64,8 +74,8 @@ exports.downloadExcel = async (req, res) => {
     try {
         const driveId = resolveDriveId(req);
         const config = await Config.findOne({ driveId }).lean();
-        const compName = config ? config.companyName : 'Placement Drive';
-        const compDate = config && config.driveDate ? config.driveDate : 'N/A';
+        const compName = sanitizeSpreadsheetCell(config ? config.companyName : 'Placement Drive');
+        const compDate = sanitizeSpreadsheetCell(config && config.driveDate ? config.driveDate : 'N/A');
 
         const allStudents = await Student.find({ driveId }).sort({ _id: 1 }).lean();
         const excelData = allStudents.map(s => {
@@ -74,18 +84,18 @@ exports.downloadExcel = async (req, res) => {
             else if (s.status === 'unmarked') attendanceStatus = 'Unmarked';
 
             const row = {
-                'Student Roll No': s.prn || 'N/A',
-                'Student Name': s.name,
-                'Branch': s.branch || 'N/A',
+                'Student Roll No': sanitizeSpreadsheetCell(s.prn || 'N/A'),
+                'Student Name': sanitizeSpreadsheetCell(s.name),
+                'Branch': sanitizeSpreadsheetCell(s.branch || 'N/A'),
                 'Present/Absent': attendanceStatus
             };
 
             if (s.status !== 'absent') {
                 (s.history || []).forEach((round, index) => {
-                    row[`Round ${index + 1} Room`] = round.room;
-                    row[`Round ${index + 1} Status`] = round.result;
+                    row[`Round ${index + 1} Room`] = sanitizeSpreadsheetCell(round.room);
+                    row[`Round ${index + 1} Status`] = sanitizeSpreadsheetCell(round.result);
                 });
-                row['Final Status'] = s.finalStatus || 'Pending';
+                row['Final Status'] = sanitizeSpreadsheetCell(s.finalStatus || 'Pending');
             } else {
                 row['Final Status'] = 'N/A';
             }
@@ -94,12 +104,12 @@ exports.downloadExcel = async (req, res) => {
         });
 
         const wb = xlsx.utils.book_new();
-        const ws = xlsx.utils.json_to_sheet(excelData, { origin: 'A3' });
+        const ws = xlsx.utils.json_to_sheet(excelData, { origin: 'A5' });
 
         xlsx.utils.sheet_add_aoa(ws, [
             [`Company Name: ${compName}`],
             [`Drive Date: ${compDate}`],
-            [`Drive ID: ${driveId}`]
+            [`Drive ID: ${sanitizeSpreadsheetCell(driveId)}`]
         ], { origin: 'A1' });
 
         xlsx.utils.book_append_sheet(wb, ws, 'Placement Report');
