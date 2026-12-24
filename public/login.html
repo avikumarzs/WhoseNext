@@ -15,7 +15,7 @@
             --danger: #ef4444;
             --success: #22c55e;
         }
-        * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+        *, *::before, *::after { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
         body {
             margin: 0; min-height: 100vh; display: grid; place-items: center;
             background: var(--bg); color: var(--text); padding: 16px;
@@ -99,8 +99,17 @@
     </div>
 
     <script>
+        function sanitizeNextUrl(raw) {
+            if (!raw || typeof raw !== 'string') return '/admin';
+            const trimmed = raw.trim();
+            if (!trimmed.startsWith('/') || trimmed.startsWith('//') || trimmed.startsWith('/\\')) {
+                return '/admin';
+            }
+            return trimmed;
+        }
+
         const params = new URLSearchParams(window.location.search);
-        const nextUrl = params.get('next') || '/admin';
+        const nextUrl = sanitizeNextUrl(params.get('next'));
 
         function switchView(view) {
             ['login', 'register', 'reset', 'reset-confirm'].forEach(v => {

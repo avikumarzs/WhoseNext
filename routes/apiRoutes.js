@@ -24,6 +24,12 @@ const forgotPasswordLimiter = createRateLimiter({
     message: 'Too many password reset requests. Please try again later.'
 });
 
+const resetPasswordLimiter = createRateLimiter({
+    windowMs: 60 * 60 * 1000,
+    max: 15,
+    message: 'Too many password reset attempts. Please try again later.'
+});
+
 // Health Check
 router.get('/health', (req, res) => res.status(200).send('OK'));
 
@@ -33,7 +39,7 @@ router.post('/api/auth/login', loginLimiter, authController.login);
 router.post('/api/auth/logout', authController.logout);
 router.post('/api/auth/logout-all', requireAuth, authController.logoutAll);
 router.post('/api/auth/forgot-password', forgotPasswordLimiter, authController.forgotPassword);
-router.post('/api/auth/reset-password', authController.resetPassword);
+router.post('/api/auth/reset-password', resetPasswordLimiter, authController.resetPassword);
 router.get('/api/auth/me', requireAuth, authController.me);
 
 // Public Read Routes (drive-scoped in controllers; display view uses these)
