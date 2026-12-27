@@ -1,5 +1,6 @@
 const crypto = require('crypto');
 const User = require('../models/User');
+const { sendPasswordResetEmail } = require('../utils/mailer');
 const {
     COOKIE_NAME,
     signSessionToken,
@@ -47,6 +48,14 @@ function getClearCookieOptions(req) {
     const opts = getSessionCookieOptions(req);
     const { maxAge, ...clearOpts } = opts;
     return clearOpts;
+}
+
+function getAppOrigin(req) {
+    if (process.env.APP_URL) {
+        return process.env.APP_URL.replace(/\/+$/, '');
+    }
+    const proto = (req.headers['x-forwarded-proto'] || req.protocol || 'http').split(',')[0].trim();
+    return `${proto}://${req.get('host')}`;
 }
 
 exports.register = async (req, res) => {
@@ -156,17 +165,31 @@ exports.forgotPassword = async (req, res) => {
         const user = await User.findOne({ email: normalizedEmail });
 
         // Generic response avoids account enumeration
-        const genericResponse = { message: 'If an account exists, a reset token has been generated.' };
+        const genericResponse = {
+            message: 'If an account exists, a password reset email has been sent. Check Spam or Promotions if you do not see it.'
+        };
         if (!user) return res.json(genericResponse);
 
+        const expiresMinutes = 15;
         const rawToken = crypto.randomBytes(24).toString('hex');
         user.resetTokenHash = hashResetToken(rawToken);
-        user.resetTokenExpires = new Date(Date.now() + 15 * 60 * 1000); // 15 minutes
+        user.resetTokenExpires = new Date(Date.now() + expiresMinutes * 60 * 1000);
         await user.save();
 
-        // Hook real SMTP/email provider here in production; expose token only outside prod for testing
+        const resetUrl = `${getAppOrigin(req)}/login?mode=reset&email=${encodeURIComponent(user.email)}&token=${encodeURIComponent(rawToken)}`;
+
+        try {
+            await sendPasswordResetEmail({
+                to: user.email,
+                resetUrl,
+                expiresMinutes
+            });
+        } catch (mailErr) {
+            console.error('ForgotPassword Mail Error:', mailErr);
+        }
+
         if (process.env.NODE_ENV !== 'production') {
-            return res.json({ ...genericResponse, devResetToken: rawToken });
+            return res.json({ ...genericResponse, devResetToken: rawToken, devResetUrl: resetUrl });
         }
         res.json(genericResponse);
     } catch (err) {

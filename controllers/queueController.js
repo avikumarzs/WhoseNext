@@ -220,7 +220,7 @@ exports.editStudent = async (req, res) => {
                 $set: { path: pathArray, currentStep: 0 },
                 $inc: { __v: 1 }
             },
-            { new: true }
+            { returnDocument: 'after' }
         );
 
         if (!student) {
@@ -284,7 +284,7 @@ exports.updateStatus = async (req, res) => {
                     $set: { currentStep: nextStep, status: nextStatus },
                     $inc: { __v: 1 }
                 },
-                { new: true }
+                { returnDocument: 'after' }
             );
 
             if (!updated) {
@@ -313,7 +313,7 @@ exports.updateStatus = async (req, res) => {
                 $set: { status: statusMap[action] },
                 $inc: { __v: 1 }
             },
-            { new: true }
+            { returnDocument: 'after' }
         );
 
         if (!updated) {
@@ -354,7 +354,7 @@ exports.updateFinalStatus = async (req, res) => {
                 $set: { finalStatus },
                 $inc: { __v: 1 }
             },
-            { new: true }
+            { returnDocument: 'after' }
         );
 
         if (!student) {

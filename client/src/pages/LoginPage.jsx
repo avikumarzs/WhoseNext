@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 
 function sanitizeNextUrl(raw) {
@@ -28,6 +28,21 @@ export default function LoginPage() {
   const [resetEmail, setResetEmail] = useState('');
   const [resetToken, setResetToken] = useState('');
   const [resetNewPassword, setResetNewPassword] = useState('');
+  const [showSpamWarning, setShowSpamWarning] = useState(false);
+
+  useEffect(() => {
+    const mode = searchParams.get('mode');
+    const emailParam = searchParams.get('email');
+    const tokenParam = searchParams.get('token');
+
+    if (emailParam) setResetEmail(emailParam);
+    if (tokenParam) setResetToken(tokenParam);
+
+    if (mode === 'reset' || tokenParam) {
+      setView(tokenParam ? 'reset-confirm' : 'reset');
+      setShowSpamWarning(true);
+    }
+  }, [searchParams]);
 
   async function handleLogin(e) {
     e.preventDefault();
@@ -63,6 +78,7 @@ export default function LoginPage() {
     const data = await res.json().catch(() => ({}));
     if (!res.ok) return setMsg({ text: data.error || 'Failed', type: 'err' });
     if (data.devResetToken) setResetToken(data.devResetToken);
+    setShowSpamWarning(true);
     setView('reset-confirm');
     setMsg({
       text: data.devResetToken ? 'Dev token prefilled. Enter new password.' : (data.message || 'Check email.'),
@@ -79,6 +95,9 @@ export default function LoginPage() {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) return setMsg({ text: data.error || 'Reset failed', type: 'err' });
+    setResetToken('');
+    setResetNewPassword('');
+    setShowSpamWarning(false);
     setView('login');
     setMsg({ text: data.message || 'Password updated.', type: 'ok' });
   }
@@ -94,7 +113,11 @@ export default function LoginPage() {
             <button
               key={tab}
               type="button"
-              onClick={() => { setView(tab); setMsg({ text: '', type: '' }); }}
+              onClick={() => {
+                setView(tab);
+                setMsg({ text: '', type: '' });
+                if (tab !== 'reset') setShowSpamWarning(false);
+              }}
               style={{
                 flex: 1, padding: 9, borderRadius: 8, border: '1px solid #334155', cursor: 'pointer', fontWeight: 600,
                 background: (view === tab || (tab === 'reset' && view === 'reset-confirm')) ? '#3b82f6' : 'transparent',
@@ -134,18 +157,26 @@ export default function LoginPage() {
           <form onSubmit={handleForgot}>
             <label style={{ display: 'block', fontSize: '0.82rem', color: '#94a3b8', margin: '12px 0 5px' }}>Account Email</label>
             <input type="email" value={resetEmail} onChange={(e) => setResetEmail(e.target.value)} required style={{ width: '100%', padding: 10, borderRadius: 8, border: '1px solid #334155', background: '#0f172a', color: '#f8fafc' }} />
-            <button type="submit" style={{ width: '100%', marginTop: 18, padding: 11, borderRadius: 8, border: 0, background: '#3b82f6', color: '#fff', fontWeight: 700, cursor: 'pointer' }}>Send Reset Token</button>
+            <button type="submit" style={{ width: '100%', marginTop: 18, padding: 11, borderRadius: 8, border: 0, background: '#3b82f6', color: '#fff', fontWeight: 700, cursor: 'pointer' }}>Send Reset Link</button>
           </form>
         )}
 
         {view === 'reset-confirm' && (
           <form onSubmit={handleResetConfirm}>
+            <label style={{ display: 'block', fontSize: '0.82rem', color: '#94a3b8', margin: '12px 0 5px' }}>Account Email</label>
+            <input type="email" value={resetEmail} onChange={(e) => setResetEmail(e.target.value)} required style={{ width: '100%', padding: 10, borderRadius: 8, border: '1px solid #334155', background: '#0f172a', color: '#f8fafc' }} />
             <label style={{ display: 'block', fontSize: '0.82rem', color: '#94a3b8', margin: '12px 0 5px' }}>Reset Token</label>
             <input type="text" value={resetToken} onChange={(e) => setResetToken(e.target.value)} required style={{ width: '100%', padding: 10, borderRadius: 8, border: '1px solid #334155', background: '#0f172a', color: '#f8fafc' }} />
             <label style={{ display: 'block', fontSize: '0.82rem', color: '#94a3b8', margin: '12px 0 5px' }}>New Password (min 8 chars)</label>
             <input type="password" minLength={8} value={resetNewPassword} onChange={(e) => setResetNewPassword(e.target.value)} required style={{ width: '100%', padding: 10, borderRadius: 8, border: '1px solid #334155', background: '#0f172a', color: '#f8fafc' }} />
             <button type="submit" style={{ width: '100%', marginTop: 18, padding: 11, borderRadius: 8, border: 0, background: '#3b82f6', color: '#fff', fontWeight: 700, cursor: 'pointer' }}>Update Password</button>
           </form>
+        )}
+
+        {showSpamWarning && (
+          <div style={{ marginTop: 14, padding: '10px 12px', borderRadius: 8, background: 'rgba(245, 158, 11, 0.12)', border: '1px solid rgba(245, 158, 11, 0.35)', color: '#fcd34d', fontSize: '0.82rem', lineHeight: 1.45 }}>
+            Emails sent via Gmail SMTP without a custom domain often land in <strong>Spam</strong> or <strong>Promotions</strong>. Check those folders first and mark it as Not spam if found.
+          </div>
         )}
 
         {msg.text && (

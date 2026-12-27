@@ -27,7 +27,7 @@ exports.getCompany = async (req, res) => {
         const config = await Config.findOneAndUpdate(
             { driveId },
             { $setOnInsert: { driveId, companyName: 'Placement Drive', driveDate: '' } },
-            { upsert: true, new: true }
+            { upsert: true, returnDocument: 'after' }
         ).lean();
         res.json({ driveId, company: config.companyName, date: config.driveDate });
     } catch (err) {
@@ -52,7 +52,7 @@ exports.setCompany = async (req, res) => {
                     driveDate: cleanDate
                 }
             },
-            { upsert: true, new: true }
+            { upsert: true, returnDocument: 'after' }
         );
 
         const io = req.app.get('io');

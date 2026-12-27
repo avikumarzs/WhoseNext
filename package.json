@@ -22,12 +22,13 @@
     "dotenv": "^17.4.2",
     "express": "^5.2.1",
     "mongoose": "^9.9.0",
+    "nodemailer": "^11.4.1",
     "socket.io": "^4.8.3",
     "xlsx": "^0.18.5"
   },
   "scripts": {
-  "test": "echo \"Error: no test specified\" && exit 1",
-  "build": "npm --prefix client install --include=dev && npm --prefix client run build",
-  "start": "node server.js"
-}
+    "test": "echo \"Error: no test specified\" && exit 1",
+    "build": "npm --prefix client install --include=dev && npm --prefix client run build",
+    "start": "node server.js"
+  }
 }
