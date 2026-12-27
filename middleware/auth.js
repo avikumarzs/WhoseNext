@@ -172,7 +172,7 @@ function createRateLimiter({ windowMs = 15 * 60 * 1000, max = 20, message = 'Too
 
     return (req, res, next) => {
         const ip = resolveClientIp(req);
-        const key = `${ip}:${req.path}`;
+        const key = `${ip}:${req.baseUrl || ''}${req.path}`;
         const now = Date.now();
         const entry = hits.get(key);
 
@@ -183,7 +183,9 @@ function createRateLimiter({ windowMs = 15 * 60 * 1000, max = 20, message = 'Too
 
         entry.count += 1;
         if (entry.count > max) {
-            return res.status(429).json({ error: message });
+            const retryAfterSeconds = Math.max(1, Math.ceil((entry.resetAt - now) / 1000));
+            res.set('Retry-After', String(retryAfterSeconds));
+            return res.status(429).json({ error: message, retryAfterSeconds });
         }
         next();
     };
