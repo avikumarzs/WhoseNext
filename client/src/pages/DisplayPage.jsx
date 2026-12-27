@@ -125,7 +125,7 @@ export default function DisplayPage() {
         </div>
       </header>
 
-      <div style={{ flex: 1, padding: 20, display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 380px', gap: 25 }}>
+      <div className="tv-container" style={{ flex: 1, padding: 20, height: 'auto', minHeight: 'calc(100vh - 76px)' }}>
         <div className={`active-section ${flashActive ? 'flash-active' : ''}`}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 }}>
             <h3 style={{ color: 'var(--text-muted)', margin: 0, textTransform: 'uppercase', letterSpacing: 2, fontSize: '0.9rem' }}>🟢 Now Interviewing</h3>

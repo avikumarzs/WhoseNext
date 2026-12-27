@@ -11,6 +11,7 @@ function toTitleCase(str) {
 export default function AdminPage() {
   const driveId = useMemo(() => getDriveId(), []);
   const driveQuery = `?driveId=${encodeURIComponent(driveId)}`;
+  const panelStorageKey = `openPanelStudentId:${driveId}`;
 
   const [userEmail, setUserEmail] = useState('');
   const [companyHeader, setCompanyHeader] = useState('Active Pipeline');
@@ -29,14 +30,53 @@ export default function AdminPage() {
   const [showAddModal, setShowAddModal] = useState(false);
   const [candidateForm, setCandidateForm] = useState({ prn: '', name: '', branch: '', room: '' });
 
-  const [panelStudentId, setPanelStudentId] = useState(() => sessionStorage.getItem('openPanelStudentId'));
+  const [showResetModal, setShowResetModal] = useState(false);
+  const [removeTarget, setRemoveTarget] = useState(null); // student object awaiting delete confirm
+
+  const [panelStudentId, setPanelStudentId] = useState(() => sessionStorage.getItem(panelStorageKey));
   const [overrideState, setOverrideState] = useState(null); // { studentId, target, newStatus }
   const [dark, setDark] = useState(() => localStorage.getItem('theme') === 'dark');
+
+  const closePanel = useCallback(() => {
+    sessionStorage.removeItem(panelStorageKey);
+    setPanelStudentId(null);
+  }, [panelStorageKey]);
 
   useEffect(() => {
     document.body.classList.toggle('dark-mode', dark);
     localStorage.setItem('theme', dark ? 'dark' : 'light');
   }, [dark]);
+
+  useEffect(() => {
+    setPanelStudentId(sessionStorage.getItem(panelStorageKey));
+  }, [panelStorageKey]);
+
+  // Close topmost modal or slide-out panel on Escape
+  useEffect(() => {
+    function handleKeyDown(e) {
+      if (e.key !== 'Escape') return;
+      if (notice) return setNotice(null);
+      if (removeTarget) return setRemoveTarget(null);
+      if (showResetModal) return setShowResetModal(false);
+      if (overrideState) return setOverrideState(null);
+      if (statModalCategory) return setStatModalCategory(null);
+      if (showAddModal) return setShowAddModal(false);
+      if (showCompanyModal) return setShowCompanyModal(false);
+      if (panelStudentId) return closePanel();
+    }
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [
+    notice,
+    removeTarget,
+    showResetModal,
+    overrideState,
+    statModalCategory,
+    showAddModal,
+    showCompanyModal,
+    panelStudentId,
+    closePanel
+  ]);
 
   const showNotice = useCallback((title, desc) => {
     setNotice({ title, desc });
@@ -115,15 +155,13 @@ export default function AdminPage() {
       studentRemoved: ({ _id }) => {
         setQueue((prev) => prev.filter((s) => s._id !== _id));
         if (panelStudentId === _id) {
-          sessionStorage.removeItem('openPanelStudentId');
-          setPanelStudentId(null);
+          closePanel();
         }
         refreshStats();
       },
       queueReset: () => {
         setQueue([]);
-        sessionStorage.removeItem('openPanelStudentId');
-        setPanelStudentId(null);
+        closePanel();
         refreshStats();
       },
       queueUpdated: (p) => {
@@ -247,8 +285,27 @@ export default function AdminPage() {
     });
   }
 
-  async function removeCandidate(studentId) {
-    await mutate(`/remove-student/${studentId}${driveQuery}`, { method: 'DELETE' });
+  async function confirmRemoveCandidate() {
+    if (!removeTarget) return;
+    const id = removeTarget._id;
+    const out = await mutate(`/remove-student/${id}${driveQuery}`, { method: 'DELETE' });
+    setRemoveTarget(null);
+    if (out && panelStudentId === id) {
+      closePanel();
+    }
+  }
+
+  async function resetDriveQueue() {
+    const out = await mutate('/reset-all', {
+      method: 'POST',
+      body: JSON.stringify({ driveId })
+    });
+    if (out) {
+      setShowResetModal(false);
+      setQueue([]);
+      closePanel();
+      await refreshStats();
+    }
   }
 
   async function submitOverride(e) {
@@ -300,8 +357,9 @@ export default function AdminPage() {
             <input type="file" accept=".xlsx" onChange={handleExcelUpload} style={{ display: 'none' }} />
           </label>
           <a href={`/download-excel${driveQuery}`} title="Download Report" style={{ textDecoration: 'none', fontSize: '1.2rem' }}>📥</a>
+          <button type="button" onClick={() => setShowResetModal(true)} title="Reset Drive Queue" style={{ background: 'none', border: 0, cursor: 'pointer', fontSize: '1.2rem' }}>🗑️</button>
           <button type="button" onClick={() => setDark((d) => !d)} title="Theme" style={{ background: 'none', border: 0, cursor: 'pointer', fontSize: '1.2rem' }}>{dark ? '☀️' : '🌙'}</button>
-          <button type="button" onClick={logoutAdmin} title="Sign Out" style={{ background: 'none', border: 0, cursor: 'pointer', fontSize: '1.2rem' }}>🚪</button>
+          <button type="button" onClick={logoutAdmin} className="btn-logout">Logout</button>
         </div>
       </header>
 
@@ -389,7 +447,7 @@ export default function AdminPage() {
                         <button
                           type="button"
                           onClick={() => {
-                            sessionStorage.setItem('openPanelStudentId', s._id);
+                            sessionStorage.setItem(panelStorageKey, s._id);
                             setPanelStudentId(s._id);
                           }}
                           style={{ padding: '6px 14px', borderRadius: 6, border: '1px solid var(--border)', background: 'transparent', color: 'var(--text-main)', cursor: 'pointer', fontWeight: 600 }}
@@ -408,7 +466,7 @@ export default function AdminPage() {
 
       {panelStudent && (
         <>
-          <div className="panel-overlay" onClick={() => { sessionStorage.removeItem('openPanelStudentId'); setPanelStudentId(null); }} />
+          <div className="panel-overlay" onClick={closePanel} />
           <aside className="side-panel">
             <div className="panel-header">
               <div>
@@ -417,7 +475,7 @@ export default function AdminPage() {
                   {panelStudent.path?.[panelStudent.currentStep] ? `Currently: ${panelStudent.path[panelStudent.currentStep]}` : 'Pipeline Completed'}
                 </span>
               </div>
-              <button type="button" onClick={() => { sessionStorage.removeItem('openPanelStudentId'); setPanelStudentId(null); }} style={{ background: 'none', border: 0, fontSize: '1.4rem', cursor: 'pointer' }}>✕</button>
+              <button type="button" onClick={closePanel} style={{ background: 'none', border: 0, fontSize: '1.4rem', cursor: 'pointer' }}>✕</button>
             </div>
             <div className="panel-content" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
               {panelStudent.status === 'waiting' && (
@@ -438,15 +496,15 @@ export default function AdminPage() {
               )}
               <hr style={{ width: '100%', border: 0, borderTop: '1px solid var(--border)', margin: '12px 0' }} />
               <button type="button" className="btn-cancel" onClick={() => setOverrideState({ studentId: panelStudent._id, target: '0', newStatus: 'pending' })}>🔄 Rewrite Status</button>
-              <button type="button" className="btn-del" onClick={() => removeCandidate(panelStudent._id)}>✕ Remove from Pipeline</button>
+              <button type="button" className="btn-del" onClick={() => setRemoveTarget(panelStudent)}>✕ Remove from Pipeline</button>
             </div>
           </aside>
         </>
       )}
 
       {showCompanyModal && (
-        <div className="modal-overlay">
-          <form className="modal-box" onSubmit={saveCompanyDetails}>
+        <div className="modal-overlay" onClick={() => setShowCompanyModal(false)}>
+          <form className="modal-box" onSubmit={saveCompanyDetails} onClick={(e) => e.stopPropagation()}>
             <h3>🏢 Company Details</h3>
             <input type="text" placeholder="Company Name" value={companyForm.company} onChange={(e) => setCompanyForm((f) => ({ ...f, company: e.target.value }))} />
             <input type="date" value={companyForm.date} onChange={(e) => setCompanyForm((f) => ({ ...f, date: e.target.value }))} />
@@ -459,8 +517,8 @@ export default function AdminPage() {
       )}
 
       {showAddModal && (
-        <div className="modal-overlay">
-          <form className="modal-box" onSubmit={addCandidate}>
+        <div className="modal-overlay" onClick={() => setShowAddModal(false)}>
+          <form className="modal-box" onSubmit={addCandidate} onClick={(e) => e.stopPropagation()}>
             <h3>➕ Add Candidate</h3>
             <input type="text" placeholder="PRN" value={candidateForm.prn} onChange={(e) => setCandidateForm((f) => ({ ...f, prn: e.target.value }))} />
             <input type="text" placeholder="Name" required value={candidateForm.name} onChange={(e) => setCandidateForm((f) => ({ ...f, name: e.target.value }))} />
@@ -475,8 +533,8 @@ export default function AdminPage() {
       )}
 
       {overrideState && overrideStudent && (
-        <div className="modal-overlay">
-          <form className="modal-box" onSubmit={submitOverride}>
+        <div className="modal-overlay" onClick={() => setOverrideState(null)}>
+          <form className="modal-box" onSubmit={submitOverride} onClick={(e) => e.stopPropagation()}>
             <h3>🔄 Rewrite Status</h3>
             <select value={overrideState.target} onChange={(e) => setOverrideState((s) => ({ ...s, target: e.target.value }))} style={{ width: '100%', padding: 10, marginBottom: 12 }}>
               {(overrideStudent.path || []).map((room, i) => <option key={i} value={String(i)}>Round {i + 1}: {room}</option>)}
@@ -496,9 +554,40 @@ export default function AdminPage() {
         </div>
       )}
 
+      {removeTarget && (
+        <div className="modal-overlay" onClick={() => setRemoveTarget(null)}>
+          <div className="modal-box" onClick={(e) => e.stopPropagation()}>
+            <h3>Remove Candidate?</h3>
+            <p>
+              Remove <strong>{removeTarget.name}</strong> from drive <strong>{driveId}</strong>? This action cannot be undone.
+            </p>
+            <div className="modal-actions">
+              <button type="button" className="btn-cancel" onClick={() => setRemoveTarget(null)}>Cancel</button>
+              <button type="button" className="btn-del" onClick={confirmRemoveCandidate}>Yes, Remove</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showResetModal && (
+        <div className="modal-overlay" onClick={() => setShowResetModal(false)}>
+          <div className="modal-box" onClick={(e) => e.stopPropagation()}>
+            <h3>⚠️ Reset Entire Pipeline?</h3>
+            <p>
+              This will permanently clear all candidates from drive <strong>{driveId}</strong>.
+              Make sure you&apos;ve downloaded the Excel report first.
+            </p>
+            <div className="modal-actions">
+              <button type="button" className="btn-cancel" onClick={() => setShowResetModal(false)}>Cancel</button>
+              <button type="button" className="btn-del" onClick={resetDriveQueue}>Yes, Reset All</button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {statModalCategory && (
-        <div className="modal-overlay">
-          <div className="modal-box" style={{ maxWidth: 600 }}>
+        <div className="modal-overlay" onClick={() => setStatModalCategory(null)}>
+          <div className="modal-box" style={{ maxWidth: 600 }} onClick={(e) => e.stopPropagation()}>
             <h3>Candidates ({statModalCategory})</h3>
             <div style={{ maxHeight: 320, overflowY: 'auto' }}>
               <table className="data-table">
@@ -521,8 +610,8 @@ export default function AdminPage() {
       )}
 
       {notice && (
-        <div className="modal-overlay">
-          <div className="modal-box">
+        <div className="modal-overlay" onClick={() => setNotice(null)}>
+          <div className="modal-box" onClick={(e) => e.stopPropagation()}>
             <h3>{notice.title}</h3>
             <p>{notice.desc}</p>
             <div className="modal-actions"><button type="button" className="btn-primary" onClick={() => setNotice(null)}>OK</button></div>

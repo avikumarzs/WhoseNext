@@ -227,6 +227,25 @@ header h1 {
 .btn-done { background: #2ecc71; color: white; box-shadow: 0 4px 10px rgba(46, 204, 113, 0.2); }
 .btn-del { background: #ff4757; color: white; box-shadow: 0 4px 10px rgba(255, 71, 87, 0.2); }
 
+.btn-logout {
+    background: rgba(244, 63, 94, 0.14);
+    color: var(--danger);
+    border: 1px solid rgba(244, 63, 94, 0.4);
+    padding: 6px 14px;
+    border-radius: 8px;
+    font-size: 0.85rem;
+    font-weight: 700;
+    cursor: pointer;
+    transition: all 0.2s ease;
+}
+
+.btn-logout:hover {
+    background: var(--danger);
+    color: #ffffff;
+    border-color: var(--danger);
+    transform: translateY(-1px);
+}
+
 button:hover { transform: translateY(-2px); filter: brightness(1.1); }
 button:active { transform: translateY(0); }
 
@@ -675,7 +694,9 @@ button:active { transform: translateY(0); }
         border-bottom: 1px solid var(--border);
         padding-bottom: 2rem;
     }
-    .main-content { grid-template-columns: 1fr; }
+    .main-content,
+    .tv-container,
+    .tv-layout { grid-template-columns: 1fr; height: auto; }
     .stats-container { grid-template-columns: repeat(2, 1fr); }
     .header-controls { justify-content: space-between; width: 100%; margin-top: 10px; }
     header { flex-wrap: wrap; }
@@ -694,9 +715,4 @@ button:active { transform: translateY(0); }
 * {
     -ms-overflow-style: none;
     scrollbar-width: none;
-}
-
-.hidden {
-    opacity: 0;
-    pointer-events: none;
 }
