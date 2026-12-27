@@ -1,4 +1,6 @@
 require('dotenv').config();
+const fs = require('fs');
+const path = require('path');
 const express = require('express');
 const http = require('http');
 const crypto = require('crypto');
@@ -39,9 +41,23 @@ app.use((req, res, next) => {
     next();
 });
 
-// Block direct unauthenticated access to admin.html static file
-app.get('/admin.html', (req, res) => res.redirect('/admin'));
-app.use(express.static('public'));
+// Static assets: prefer Vite React build (client/dist), fall back to public/
+const clientDistDir = path.join(__dirname, 'client', 'dist');
+const clientIndexHtml = path.join(clientDistDir, 'index.html');
+const publicDir = path.join(__dirname, 'public');
+const hasReactBuild = fs.existsSync(clientIndexHtml);
+
+if (hasReactBuild) {
+    app.use(express.static(clientDistDir));
+    if (fs.existsSync(publicDir)) {
+        app.use(express.static(publicDir, { index: false }));
+    }
+} else {
+    app.get('/admin.html', (req, res) => res.redirect('/admin'));
+    if (fs.existsSync(publicDir)) {
+        app.use(express.static(publicDir));
+    }
+}
 
 // Optional per-drive read-only TV display keys via env JSON:
 // DISPLAY_KEYS_JSON='{"drive-a":"secret-key-a","drive-b":"secret-key-b"}'
@@ -101,10 +117,11 @@ io.use(async (socket, next) => {
 
 io.on('connection', (socket) => {
     socket.on('joinDrive', (payload) => {
-        const isObj = payload && typeof payload === 'object';
-        const cleanDriveId = String(isObj ? payload.driveId : payload || '').trim();
-        const displayKey = isObj ? String(payload.displayKey || '').trim() : '';
-        if (!cleanDriveId) return;
+        const isObj = payload && typeof payload === 'object' && !Array.isArray(payload);
+        const rawDrive = isObj && typeof payload.driveId === 'string' ? payload.driveId : (typeof payload === 'string' ? payload : '');
+        const cleanDriveId = rawDrive.trim();
+        const displayKey = isObj && typeof payload.displayKey === 'string' ? payload.displayKey.trim() : '';
+        if (!cleanDriveId || cleanDriveId.length > 80) return;
 
         const user = socket.data.user;
         const allowed = Array.isArray(user?.allowedDriveIds) ? user.allowedDriveIds : [];
@@ -149,9 +166,20 @@ if (process.env.REDIS_URL) {
     })();
 }
 
-// Mount Routes
-app.use('/', viewRoutes);
+// Mount API routes first, then SPA fallback (or legacy viewRoutes)
 app.use('/', apiRoutes);
+
+if (hasReactBuild) {
+    // Express 5 compatible SPA catch-all for non-API, non-Socket GET/HEAD routes
+    app.get(/^(?!\/api(?:\/|$)|\/socket\.io(?:\/|$)).*/, (req, res, next) => {
+        if (req.method !== 'GET' && req.method !== 'HEAD') return next();
+        res.sendFile(clientIndexHtml, (err) => {
+            if (err && !res.headersSent) next(err);
+        });
+    });
+} else {
+    app.use('/', viewRoutes);
+}
 
 // Centralized Express error handler
 app.use((err, req, res, next) => {
