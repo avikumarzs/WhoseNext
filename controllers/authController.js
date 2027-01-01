@@ -54,8 +54,19 @@ function getAppOrigin(req) {
     if (process.env.APP_URL) {
         return process.env.APP_URL.replace(/\/+$/, '');
     }
+    if (process.env.NODE_ENV === 'production') {
+        console.warn('[auth] APP_URL is not set in production; falling back to request Host header.');
+    }
     const proto = (req.headers['x-forwarded-proto'] || req.protocol || 'http').split(',')[0].trim();
     return `${proto}://${req.get('host')}`;
+}
+
+function withTimeout(promise, ms, label = 'operation') {
+    let timer;
+    const timeout = new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms);
+    });
+    return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
 exports.register = async (req, res) => {
@@ -164,9 +175,8 @@ exports.forgotPassword = async (req, res) => {
         const normalizedEmail = String(email).trim().toLowerCase();
         const user = await User.findOne({ email: normalizedEmail });
 
-        // Generic response avoids account enumeration
         const genericResponse = {
-            message: 'If an account exists, a password reset email has been sent. Check Spam or Promotions if you do not see it.'
+            message: 'If an account exists for that email, a password reset link has been sent (valid for 15 minutes). Please check your Spam or Promotions folder if it doesn’t appear in your inbox.'
         };
         if (!user) return res.json(genericResponse);
 
@@ -176,21 +186,22 @@ exports.forgotPassword = async (req, res) => {
         user.resetTokenExpires = new Date(Date.now() + expiresMinutes * 60 * 1000);
         await user.save();
 
-        const resetUrl = `${getAppOrigin(req)}/login?mode=reset&email=${encodeURIComponent(user.email)}&token=${encodeURIComponent(rawToken)}`;
+        const resetUrl = `${getAppOrigin(req)}/reset-password#email=${encodeURIComponent(user.email)}&token=${encodeURIComponent(rawToken)}`;
 
         try {
-            await sendPasswordResetEmail({
-                to: user.email,
-                resetUrl,
-                expiresMinutes
-            });
+            await withTimeout(
+                sendPasswordResetEmail({
+                    to: user.email,
+                    resetUrl,
+                    expiresMinutes
+                }),
+                12000,
+                'SMTP send'
+            );
         } catch (mailErr) {
-            console.error('ForgotPassword Mail Error:', mailErr);
+            console.error('ForgotPassword Mail Error:', mailErr.message || mailErr);
         }
 
-        if (process.env.NODE_ENV !== 'production') {
-            return res.json({ ...genericResponse, devResetToken: rawToken, devResetUrl: resetUrl });
-        }
         res.json(genericResponse);
     } catch (err) {
         console.error('ForgotPassword Error:', err);
@@ -220,9 +231,10 @@ exports.resetPassword = async (req, res) => {
         user.passwordHash = hashPassword(String(newPassword));
         user.resetTokenHash = null;
         user.resetTokenExpires = null;
-        user.tokenVersion = (user.tokenVersion ?? 0) + 1; // Revoke all existing session cookies
+        user.tokenVersion = (user.tokenVersion ?? 0) + 1;
         await user.save();
 
+        res.clearCookie(COOKIE_NAME, getClearCookieOptions(req));
         res.json({ message: 'Password updated. You can now sign in.' });
     } catch (err) {
         console.error('ResetPassword Error:', err);
