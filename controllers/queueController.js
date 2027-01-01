@@ -14,7 +14,7 @@ const toTitleCase = (str) => {
 const isValidId = (id) => mongoose.Types.ObjectId.isValid(id);
 
 const resolveDriveId = (req) => {
-    if (req.driveId) return req.driveId;
+    if (req.driveId) return String(req.driveId).trim();
     const raw = (req.body && req.body.driveId)
         || (req.query && req.query.driveId)
         || req.headers['x-drive-id'];

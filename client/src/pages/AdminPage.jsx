@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as XLSX from 'xlsx';
 import { apiFetch, getDriveId } from '../api/client';
 import { useDriveSocket } from '../hooks/useDriveSocket';
@@ -9,7 +9,10 @@ function toTitleCase(str) {
 }
 
 export default function AdminPage() {
-  const driveId = useMemo(() => getDriveId(), []);
+  const initialDriveId = useMemo(() => getDriveId(), []);
+  const [driveId, setDriveId] = useState(initialDriveId);
+  const [allowedDriveIds, setAllowedDriveIds] = useState([initialDriveId]);
+
   const driveQuery = `?driveId=${encodeURIComponent(driveId)}`;
   const panelStorageKey = `openPanelStudentId:${driveId}`;
 
@@ -37,6 +40,9 @@ export default function AdminPage() {
   const [overrideState, setOverrideState] = useState(null); // { studentId, target, newStatus }
   const [dark, setDark] = useState(() => localStorage.getItem('theme') === 'dark');
 
+  const panelStudentIdRef = useRef(panelStudentId);
+  panelStudentIdRef.current = panelStudentId;
+
   const closePanel = useCallback(() => {
     sessionStorage.removeItem(panelStorageKey);
     setPanelStudentId(null);
@@ -62,7 +68,7 @@ export default function AdminPage() {
       if (statModalCategory) return setStatModalCategory(null);
       if (showAddModal) return setShowAddModal(false);
       if (showCompanyModal) return setShowCompanyModal(false);
-      if (panelStudentId) return closePanel();
+      if (panelStudentIdRef.current) return closePanel();
     }
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
@@ -74,13 +80,29 @@ export default function AdminPage() {
     statModalCategory,
     showAddModal,
     showCompanyModal,
-    panelStudentId,
     closePanel
   ]);
 
   const showNotice = useCallback((title, desc) => {
     setNotice({ title, desc });
   }, []);
+
+  const handleDriveChange = useCallback((nextDriveId) => {
+    const clean = String(nextDriveId || '').trim();
+    if (!clean || clean === driveId) return;
+    setQueue([]);
+    setStats({ total: 0, active: 0, waiting: 0, completed: 0 });
+    setCompanyHeader('Active Pipeline');
+    setCompanyForm({ company: '', date: '' });
+    setPanelStudentId(null);
+    setOverrideState(null);
+    setRemoveTarget(null);
+    setDriveId(clean);
+
+    const url = new URL(window.location.href);
+    url.searchParams.set('driveId', clean);
+    window.history.replaceState({}, '', url.toString());
+  }, [driveId]);
 
   const refreshStats = useCallback(async () => {
     try {
@@ -102,6 +124,10 @@ export default function AdminPage() {
         fetch(`/get-company${driveQuery}`),
         fetch(`/get-queue${driveQuery}`)
       ]);
+      if (metaRes.status === 403 || queueRes.status === 403) {
+        showNotice('Access Denied', `You do not have access to drive "${driveId}".`);
+        return;
+      }
       if (metaRes.ok) {
         const meta = await metaRes.json();
         if (meta?.company) {
@@ -117,7 +143,7 @@ export default function AdminPage() {
     } catch (err) {
       console.error(err);
     }
-  }, [driveQuery, refreshStats]);
+  }, [driveId, driveQuery, refreshStats, showNotice]);
 
   useEffect(() => {
     (async () => {
@@ -130,10 +156,20 @@ export default function AdminPage() {
       if (res.ok) {
         const data = await res.json();
         if (data?.user?.email) setUserEmail(data.user.email);
+        const drives = Array.isArray(data?.user?.allowedDriveIds)
+          ? data.user.allowedDriveIds.map((d) => String(d).trim()).filter(Boolean)
+          : [];
+        if (drives.length > 0) {
+          setAllowedDriveIds(drives);
+          if (!drives.includes(driveId) && data?.user?.role !== 'superadmin') {
+            setDriveId(drives[0]);
+            return;
+          }
+        }
       }
       await loadQueue();
     })();
-  }, [loadQueue]);
+  }, [driveId, loadQueue]);
 
   useDriveSocket({
     driveId,
@@ -154,7 +190,7 @@ export default function AdminPage() {
       },
       studentRemoved: ({ _id }) => {
         setQueue((prev) => prev.filter((s) => s._id !== _id));
-        if (panelStudentId === _id) {
+        if (panelStudentIdRef.current === _id) {
           closePanel();
         }
         refreshStats();
@@ -290,7 +326,7 @@ export default function AdminPage() {
     const id = removeTarget._id;
     const out = await mutate(`/remove-student/${id}${driveQuery}`, { method: 'DELETE' });
     setRemoveTarget(null);
-    if (out && panelStudentId === id) {
+    if (out && panelStudentIdRef.current === id) {
       closePanel();
     }
   }
@@ -337,16 +373,28 @@ export default function AdminPage() {
 
   const panelStudent = queue.find((s) => s._id === panelStudentId) || null;
   const overrideStudent = overrideState ? queue.find((s) => s._id === overrideState.studentId) : null;
+  const driveOptions = allowedDriveIds.includes(driveId) ? allowedDriveIds : [driveId, ...allowedDriveIds];
 
   return (
     <div>
       <header style={{ padding: '1.2rem 2rem', flexWrap: 'wrap', gap: 12 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
           <h1>⚙️ Control Center</h1>
-          <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)', background: 'var(--bg-main)', border: '1px solid var(--border)', padding: '4px 10px', borderRadius: 999 }}>
-            Drive: <strong style={{ fontFamily: 'monospace', color: 'var(--text-main)' }}>{driveId}</strong>
-            {userEmail ? ` · ${userEmail}` : ''}
-          </span>
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: '0.8rem', color: 'var(--text-muted)', background: 'var(--bg-main)', border: '1px solid var(--border)', padding: '4px 10px', borderRadius: 999 }}>
+            <span>Drive:</span>
+            <select
+              value={driveId}
+              onChange={(e) => handleDriveChange(e.target.value)}
+              style={{ background: 'transparent', border: 0, color: 'var(--text-main)', fontFamily: 'monospace', fontWeight: 700, cursor: 'pointer', outline: 'none' }}
+            >
+              {driveOptions.map((id) => (
+                <option key={id} value={id} style={{ background: 'var(--surface)', color: 'var(--text-main)' }}>
+                  {id}
+                </option>
+              ))}
+            </select>
+            {userEmail ? <span>· {userEmail}</span> : null}
+          </label>
         </div>
         <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
           <button type="button" onClick={() => setShowStats((v) => !v)} title="Toggle Stats" style={{ background: 'none', border: 0, cursor: 'pointer', fontSize: '1.2rem' }}>📊</button>

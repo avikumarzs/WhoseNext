@@ -19,6 +19,7 @@ export default function DisplayPage() {
 
   const chimeRef = useRef(null);
   const pendingFlashRef = useRef(false);
+  const flashTimerRef = useRef(null);
 
   useEffect(() => {
     document.body.classList.toggle('dark-mode', dark);
@@ -32,13 +33,24 @@ export default function DisplayPage() {
     return () => clearInterval(id);
   }, []);
 
+  useEffect(() => {
+    return () => {
+      if (flashTimerRef.current) clearTimeout(flashTimerRef.current);
+    };
+  }, []);
+
   const fetchUpdates = useCallback(async () => {
     try {
       const [metaRes, queueRes] = await Promise.all([
         fetch(`/get-company${driveQuery}`),
         fetch(`/get-queue${driveQuery}`)
       ]);
+      if (metaRes.status === 403 || queueRes.status === 403) {
+        setAuthNotice('Live updates require a valid display key for this drive.');
+        return;
+      }
       if (!metaRes.ok || !queueRes.ok) return;
+      setAuthNotice('');
       const metaData = await metaRes.json();
       const queueData = await queueRes.json();
       if (metaData?.company) setCompany(metaData.company);
@@ -60,7 +72,8 @@ export default function DisplayPage() {
     if (pendingFlashRef.current) {
       pendingFlashRef.current = false;
       setFlashActive(true);
-      setTimeout(() => setFlashActive(false), 2000);
+      if (flashTimerRef.current) clearTimeout(flashTimerRef.current);
+      flashTimerRef.current = setTimeout(() => setFlashActive(false), 2000);
     }
   }, [fetchUpdates]);
 
@@ -125,7 +138,7 @@ export default function DisplayPage() {
         </div>
       </header>
 
-      <div className="tv-container" style={{ flex: 1, padding: 20, height: 'auto', minHeight: 'calc(100vh - 76px)' }}>
+      <div className="tv-container">
         <div className={`active-section ${flashActive ? 'flash-active' : ''}`}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 }}>
             <h3 style={{ color: 'var(--text-muted)', margin: 0, textTransform: 'uppercase', letterSpacing: 2, fontSize: '0.9rem' }}>🟢 Now Interviewing</h3>
@@ -141,7 +154,7 @@ export default function DisplayPage() {
               <div style={{ fontSize: '3rem' }}>☕</div>No Active Interviews
             </div>
           ) : (
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: 20 }}>
+            <div className="now-serving-grid">
               {interviewing.map((s) => {
                 const rawName = s.name || 'Unknown';
                 const initials = rawName.split(' ').filter(Boolean).map((n) => n[0]).join('').slice(0, 2).toUpperCase() || '?';

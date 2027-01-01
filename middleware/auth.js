@@ -116,7 +116,7 @@ async function requireAuth(req, res, next) {
         req.user = {
             ...session,
             role: dbUser.role,
-            allowedDriveIds: dbUser.allowedDriveIds,
+            allowedDriveIds: Array.isArray(dbUser.allowedDriveIds) ? dbUser.allowedDriveIds : [],
             tokenVersion: dbVersion
         };
         next();
@@ -126,23 +126,34 @@ async function requireAuth(req, res, next) {
     }
 }
 
+function normalizeDriveId(raw) {
+    if (typeof raw !== 'string') return '';
+    return raw.trim();
+}
+
 function requireDriveAccess(req, res, next) {
-    const rawDriveId = (req.body && req.body.driveId)
-        || (req.query && req.query.driveId)
-        || req.headers['x-drive-id'];
-
-    const driveId = rawDriveId ? String(rawDriveId).trim() : 'default';
-    if (!driveId) {
-        return res.status(400).json({ error: 'driveId is required' });
-    }
-
     const user = req.user;
     if (!user) {
         return res.status(401).json({ error: 'Authentication required' });
     }
 
-    const allowed = Array.isArray(user.allowedDriveIds) ? user.allowedDriveIds : [];
+    const rawDriveId = (req.body && req.body.driveId)
+        || (req.query && req.query.driveId)
+        || (req.params && req.params.driveId)
+        || req.headers['x-drive-id'];
+
+    const allowed = Array.isArray(user.allowedDriveIds)
+        ? user.allowedDriveIds.map(normalizeDriveId).filter(Boolean)
+        : [];
     const isSuperAdmin = user.role === 'superadmin';
+
+    const driveId = rawDriveId !== undefined
+        ? normalizeDriveId(String(rawDriveId))
+        : (isSuperAdmin ? 'default' : (allowed[0] || 'default'));
+
+    if (!driveId || driveId.length > 80) {
+        return res.status(400).json({ error: 'Invalid driveId' });
+    }
 
     if (!isSuperAdmin && !allowed.includes(driveId)) {
         return res.status(403).json({ error: 'Forbidden: no access to this driveId' });

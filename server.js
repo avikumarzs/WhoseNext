@@ -104,7 +104,7 @@ io.use(async (socket, next) => {
         socket.data.user = {
             ...session,
             role: dbUser.role,
-            allowedDriveIds: dbUser.allowedDriveIds,
+            allowedDriveIds: Array.isArray(dbUser.allowedDriveIds) ? dbUser.allowedDriveIds : [],
             tokenVersion: dbUser.tokenVersion ?? 0
         };
         next();
@@ -124,7 +124,7 @@ io.on('connection', (socket) => {
         if (!cleanDriveId || cleanDriveId.length > 80) return;
 
         const user = socket.data.user;
-        const allowed = Array.isArray(user?.allowedDriveIds) ? user.allowedDriveIds : [];
+        const allowed = Array.isArray(user?.allowedDriveIds) ? user.allowedDriveIds.map(d => String(d).trim()) : [];
         const isSuperAdmin = user?.role === 'superadmin';
 
         // Authenticated coordinators can only join drives they own
@@ -143,7 +143,13 @@ io.on('connection', (socket) => {
             }
         }
 
-        socket.join(`drive:${cleanDriveId}`);
+        const targetRoom = `drive:${cleanDriveId}`;
+        for (const room of socket.rooms) {
+            if (room !== socket.id && room.startsWith('drive:') && room !== targetRoom) {
+                socket.leave(room);
+            }
+        }
+        socket.join(targetRoom);
     });
 });
 
